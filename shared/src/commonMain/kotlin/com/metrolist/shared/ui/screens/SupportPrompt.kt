@@ -42,7 +42,15 @@ import com.metrolist.shared.ui.components.images.AsyncImage
 import org.jetbrains.compose.resources.stringResource
 import kotlin.random.Random
 
-private val SupportedDeveloperHandles = listOf("nyxiereal", "mostafaalagamy", "adrielGGmotion", "l6t9")
+/** The K-tune maintainer; the prompt links to his own support page instead of the upstream developers'. */
+private val KtuneMaintainer =
+    AboutContributor(
+        name = "Meni",
+        role = AboutContributorRole.MULTIPLATFORM_DEVELOPMENT,
+        githubHandle = "super-atar",
+        sponsorUrl = "https://buymeacoffee.com/menidonat",
+        avatarShape = AboutAvatarShape.COOKIE_9_SIDED,
+    )
 private val SupportPromptLaunchRange = 8..20
 
 internal object SupportPromptSchedule {
@@ -88,13 +96,7 @@ fun SupportPrompt() {
     }
 
     val uriHandler = LocalUriHandler.current
-    val developers =
-        remember {
-            SupportedDeveloperHandles
-                .mapNotNull { handle ->
-                    AboutContributors.all.firstOrNull { it.githubHandle == handle && it.sponsorUrl != null }
-                }.shuffled()
-        }
+    val developers = remember { listOf(KtuneMaintainer) }
     PopupVisibility(visible = visible) {
         AlertDialog(
             onDismissRequest = ::dismiss,

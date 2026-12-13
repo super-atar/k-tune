@@ -346,7 +346,7 @@
   <string name="open_github_profile">פתח פרופיל GitHub</string>
   <string name="sponsor_developer">תמיכה במפתח</string>
   <string name="support_prompt_title">נהנים מהאפליקציה?</string>
-  <string name="support_prompt_message">ניתן לתמוך בפיתוח K-tune על ידי תמיכה במפתחים שמאחוריה. הקשה על שם פותחת את דף התמיכה שלו.</string>
+  <string name="support_prompt_message">ניתן לתמוך בפיתוח K-tune על ידי תמיכה במפתח שלה. הקשה על השם פותחת את דף התמיכה.</string>
   <string name="support_prompt_never_show">אל תציג שוב</string>
   <string name="credits_license_name">רישיון</string>
   <string name="credits_license_desc">K-tune ברישיון GPL-3.0</string>
