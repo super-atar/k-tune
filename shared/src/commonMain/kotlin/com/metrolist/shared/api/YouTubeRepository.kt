@@ -57,6 +57,8 @@ import com.metrolist.shared.generated.resources.albums
 import com.metrolist.shared.generated.resources.artists
 import com.metrolist.shared.generated.resources.playlists
 import com.metrolist.shared.generated.resources.songs
+import com.metrolist.shared.generated.resources.youtube_channel_playlists
+import com.metrolist.shared.generated.resources.youtube_channel_videos
 import com.metrolist.shared.model.AlbumItem
 import com.metrolist.shared.model.AlbumPage
 import com.metrolist.shared.model.AlbumTiny
@@ -140,6 +142,12 @@ import kotlin.time.Duration.Companion.seconds
 internal const val SMALL_RESPONSE_LIMIT = 2 * 1024 * 1024
 internal const val PLAYER_NEXT_RESPONSE_LIMIT = 4 * 1024 * 1024
 internal const val FEED_RESPONSE_LIMIT = 16 * 1024 * 1024
+
+// Browse parameter selecting the Videos tab of a regular YouTube channel.
+private const val YOUTUBE_CHANNEL_VIDEOS_PARAMS = "EgZ2aWRlb3PyBgQKAjoA"
+
+// Browse parameter selecting the Playlists tab of a regular YouTube channel.
+private const val YOUTUBE_CHANNEL_PLAYLISTS_PARAMS = "EglwbGF5bGlzdHPyBgQKAkIA"
 private const val PLAYLIST_EDITABILITY_CONCURRENCY = 6
 
 internal class YouTubeSessionExpiredException : Exception()
@@ -833,7 +841,9 @@ class YouTubeRepository(
             val response = innerTube.browse(YouTubeClient.WEB_REMIX, browseId = channelId, setLogin = true)
             httpStatus = response.status.value
             failureStage = "artist_response"
-            YouTubeArtistParser.parseArtist(response.bodyLimited<BrowseResponse>(FEED_RESPONSE_LIMIT), channelId)
+            val page = YouTubeArtistParser.parseArtist(response.bodyLimited<BrowseResponse>(FEED_RESPONSE_LIMIT), channelId)
+            // The regular YouTube videos and playlists of the channel are added after the YouTube Music sections.
+            page.copy(sections = page.sections + getYoutubeSections(channelId))
         } catch (e: CancellationException) {
             throw e
         } catch (error: Exception) {
@@ -848,8 +858,37 @@ class YouTubeRepository(
                     ),
                 error = error,
             )
-            offlineArtist(channelId).takeIf { it.sections.isNotEmpty() } ?: throw error
+            offlineArtist(channelId).takeIf { it.sections.isNotEmpty() } ?: getYoutubeSections(channelId).takeIf { it.isNotEmpty() }?.let { ArtistPageResult(it) } ?: throw error
         }
+    }
+
+    // Videos and playlists tabs of a regular YouTube channel; empty when the channel has none or a request fails.
+    private suspend fun getYoutubeSections(channelId: String): Map<String, List<YTItem>> =
+        try {
+            val sections = linkedMapOf<String, List<YTItem>>()
+            val videos = youtubeChannelTab(channelId, YOUTUBE_CHANNEL_VIDEOS_PARAMS)
+            YouTubeWebSearchParser.parseChannelVideos(videos, channelId).takeIf { it.isNotEmpty() }?.let {
+                sections[getString(Res.string.youtube_channel_videos)] = it
+            }
+            val playlists = youtubeChannelTab(channelId, YOUTUBE_CHANNEL_PLAYLISTS_PARAMS)
+            YouTubeWebSearchParser.parseChannelPlaylists(playlists).takeIf { it.isNotEmpty() }?.let {
+                sections[getString(Res.string.youtube_channel_playlists)] = it
+            }
+            sections
+        } catch (e: CancellationException) {
+            throw e
+        } catch (error: Exception) {
+            YtLogger.e(TAG, "getYoutubeSections failed type=${error::class.simpleName ?: "unknown"}")
+            emptyMap()
+        }
+
+    private suspend fun youtubeChannelTab(
+        channelId: String,
+        params: String,
+    ): JsonObject {
+        val response = innerTube.browse(YouTubeClient.WEB, browseId = channelId, params = params)
+        check(response.status.isSuccess()) { "Channel tab failed with HTTP ${response.status.value}" }
+        return response.bodyLimited<JsonObject>(FEED_RESPONSE_LIMIT)
     }
 
     suspend fun getArtistSongs(

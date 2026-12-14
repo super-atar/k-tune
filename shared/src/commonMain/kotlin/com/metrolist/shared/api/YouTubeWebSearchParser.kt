@@ -1,6 +1,7 @@
 package com.metrolist.shared.api
 
 import com.metrolist.shared.model.ArtistTiny
+import com.metrolist.shared.model.PlaylistItem
 import com.metrolist.shared.model.SearchResultPage
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.YTItem
@@ -47,6 +48,200 @@ internal object YouTubeWebSearchParser {
         }
         walk(response)
         return SearchResultPage(items.distinctBy { it.id }, continuation)
+    }
+
+    /** Parses the videos tab of a regular YouTube channel; every video belongs to the channel itself. */
+    fun parseChannelVideos(
+        response: JsonObject,
+        channelId: String,
+    ): List<SongItem> {
+        val channelName =
+            response["metadata"]
+                ?.jsonObject
+                ?.get("channelMetadataRenderer")
+                ?.jsonObject
+                ?.get("title")
+                ?.jsonPrimitive
+                ?.contentOrNull
+                .orEmpty()
+        val artists = listOf(ArtistTiny(id = channelId, name = channelName))
+        val items = mutableListOf<SongItem>()
+
+        // The tab layout changes between a classic video renderer and the newer lockup view model, so accept both.
+        fun walk(element: JsonElement) {
+            when (element) {
+                is JsonObject -> {
+                    element["videoRenderer"]?.jsonObject?.let { parseChannelVideoRenderer(it, artists)?.let(items::add) }
+                    element["lockupViewModel"]?.jsonObject?.let { parseLockup(it, artists)?.let(items::add) }
+                    element.values.forEach(::walk)
+                }
+
+                is JsonArray -> {
+                    element.forEach(::walk)
+                }
+
+                else -> {}
+            }
+        }
+        walk(response)
+        return items.distinctBy { it.id }
+    }
+
+    private fun parseChannelVideoRenderer(
+        renderer: JsonObject,
+        artists: List<ArtistTiny>,
+    ): SongItem? {
+        val id = renderer["videoId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+        val title = renderer["title"]?.jsonObject?.runsText()?.takeIf { it.isNotBlank() } ?: return null
+        val duration =
+            parseDurationSeconds(
+                renderer["lengthText"]
+                    ?.jsonObject
+                    ?.get("simpleText")
+                    ?.jsonPrimitive
+                    ?.contentOrNull,
+            ) ?: return null
+        val thumbnail =
+            renderer["thumbnail"]
+                ?.jsonObject
+                ?.get("thumbnails")
+                ?.jsonArray
+                ?.lastOrNull()
+                ?.jsonObject
+                ?.get("url")
+                ?.jsonPrimitive
+                ?.contentOrNull
+        return SongItem(id = id, title = title, thumbnail = thumbnail, artists = artists, album = null, duration = duration)
+    }
+
+    private fun parseLockup(
+        lockup: JsonObject,
+        artists: List<ArtistTiny>,
+    ): SongItem? {
+        if (lockup["contentType"]?.jsonPrimitive?.contentOrNull != "LOCKUP_CONTENT_TYPE_VIDEO") return null
+        val id = lockup["contentId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+        val title =
+            lockup["metadata"]
+                ?.jsonObject
+                ?.get("lockupMetadataViewModel")
+                ?.jsonObject
+                ?.get("title")
+                ?.jsonObject
+                ?.get("content")
+                ?.jsonPrimitive
+                ?.contentOrNull
+                ?.takeIf { it.isNotBlank() } ?: return null
+        val image =
+            lockup["contentImage"]
+                ?.jsonObject
+                ?.get("thumbnailViewModel")
+                ?.jsonObject
+        val thumbnail =
+            image
+                ?.get("image")
+                ?.jsonObject
+                ?.get("sources")
+                ?.jsonArray
+                ?.lastOrNull()
+                ?.jsonObject
+                ?.get("url")
+                ?.jsonPrimitive
+                ?.contentOrNull
+        // The length is shown as a badge on the thumbnail; live streams have none and cannot be played as tracks.
+        val duration =
+            image
+                ?.get("overlays")
+                ?.jsonArray
+                ?.firstNotNullOfOrNull { overlay ->
+                    overlay.jsonObject["thumbnailBottomOverlayViewModel"]
+                        ?.jsonObject
+                        ?.get("badges")
+                        ?.jsonArray
+                        ?.firstNotNullOfOrNull { badge ->
+                            parseDurationSeconds(
+                                badge.jsonObject["thumbnailBadgeViewModel"]
+                                    ?.jsonObject
+                                    ?.get("text")
+                                    ?.jsonPrimitive
+                                    ?.contentOrNull,
+                            )
+                        }
+                } ?: return null
+        return SongItem(id = id, title = title, thumbnail = thumbnail, artists = artists, album = null, duration = duration)
+    }
+
+    /** Parses the playlists tab of a regular YouTube channel. */
+    fun parseChannelPlaylists(response: JsonObject): List<PlaylistItem> {
+        val items = mutableListOf<PlaylistItem>()
+
+        fun walk(element: JsonElement) {
+            when (element) {
+                is JsonObject -> {
+                    element["lockupViewModel"]?.jsonObject?.let { parsePlaylistLockup(it)?.let(items::add) }
+                    element["gridPlaylistRenderer"]?.jsonObject?.let { parseGridPlaylist(it)?.let(items::add) }
+                    element.values.forEach(::walk)
+                }
+
+                is JsonArray -> {
+                    element.forEach(::walk)
+                }
+
+                else -> {}
+            }
+        }
+        walk(response)
+        return items.distinctBy { it.id }
+    }
+
+    private fun parsePlaylistLockup(lockup: JsonObject): PlaylistItem? {
+        if (lockup["contentType"]?.jsonPrimitive?.contentOrNull != "LOCKUP_CONTENT_TYPE_PLAYLIST") return null
+        val id = lockup["contentId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+        val title =
+            lockup["metadata"]
+                ?.jsonObject
+                ?.get("lockupMetadataViewModel")
+                ?.jsonObject
+                ?.get("title")
+                ?.jsonObject
+                ?.get("content")
+                ?.jsonPrimitive
+                ?.contentOrNull
+                ?.takeIf { it.isNotBlank() } ?: return null
+        val thumbnail =
+            lockup["contentImage"]
+                ?.jsonObject
+                ?.get("collectionThumbnailViewModel")
+                ?.jsonObject
+                ?.get("primaryThumbnail")
+                ?.jsonObject
+                ?.get("thumbnailViewModel")
+                ?.jsonObject
+                ?.get("image")
+                ?.jsonObject
+                ?.get("sources")
+                ?.jsonArray
+                ?.lastOrNull()
+                ?.jsonObject
+                ?.get("url")
+                ?.jsonPrimitive
+                ?.contentOrNull
+        return PlaylistItem(id = id, title = title, thumbnail = thumbnail)
+    }
+
+    private fun parseGridPlaylist(renderer: JsonObject): PlaylistItem? {
+        val id = renderer["playlistId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+        val title = renderer["title"]?.jsonObject?.runsText()?.takeIf { it.isNotBlank() } ?: return null
+        val thumbnail =
+            renderer["thumbnail"]
+                ?.jsonObject
+                ?.get("thumbnails")
+                ?.jsonArray
+                ?.lastOrNull()
+                ?.jsonObject
+                ?.get("url")
+                ?.jsonPrimitive
+                ?.contentOrNull
+        return PlaylistItem(id = id, title = title, thumbnail = thumbnail)
     }
 
     private fun parseVideo(renderer: JsonObject): SongItem? {

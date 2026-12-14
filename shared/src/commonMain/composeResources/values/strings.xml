@@ -92,6 +92,8 @@
     <!-- Translators: Label for filter videos in the Home and browse screens. -->
     <string name="filter_videos">Videos</string>
     <string name="filter_youtube">YouTube</string>
+    <string name="youtube_channel_videos">YouTube videos</string>
+    <string name="youtube_channel_playlists">YouTube playlists</string>
     <!-- Translators: Label for filter community playlists in the Home and browse screens. -->
     <string name="filter_community_playlists">Community playlists</string>
     <!-- Translators: Label for filter featured playlists in the Home and browse screens. -->
