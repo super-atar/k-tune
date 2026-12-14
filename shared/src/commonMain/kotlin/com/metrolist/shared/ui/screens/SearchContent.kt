@@ -188,6 +188,7 @@ data class SearchContentText(
     val filterArtists: String,
     val filterPlaylists: String,
     val filterVideos: String,
+    val filterYoutube: String,
     val filterPodcasts: String,
     val filterEpisodes: String,
     val browse: String,
@@ -1050,6 +1051,7 @@ private fun SearchResultsList(
                                 SearchFilter.PODCAST -> text.filterPodcasts
                                 SearchFilter.EPISODE -> text.filterEpisodes
                                 SearchFilter.PROFILE -> text.filterProfiles
+                                SearchFilter.YOUTUBE -> text.filterYoutube
                             }
                         },
                         allLabel = text.filterAll,

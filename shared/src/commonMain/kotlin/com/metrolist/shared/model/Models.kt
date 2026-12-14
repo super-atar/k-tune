@@ -384,6 +384,7 @@ enum class SearchFilter(
     PODCAST("EgWKAQJQAWoKEAkQChAFEAMQBA%3D%3D", "Podcasts"),
     EPISODE("EgWKAQJIAWoKEAkQChAFEAMQBA%3D%3D", "Episodes"),
     PROFILE("EgWKAQJYAWoSEAUQCRADEAQQEBAVEAoQDhAR", "Profiles"),
+    YOUTUBE("EgIQAQ%3D%3D", "YouTube"),
 }
 
 fun List<SearchFilter>.filterAvailableSearchFilters(

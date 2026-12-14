@@ -328,6 +328,7 @@ fun searchContentText() =
         filterArtists = stringResource(Res.string.artists),
         filterPlaylists = stringResource(Res.string.playlists),
         filterVideos = stringResource(Res.string.filter_videos),
+        filterYoutube = stringResource(Res.string.filter_youtube),
         filterPodcasts = stringResource(Res.string.podcasts),
         browse = stringResource(Res.string.browse),
         verifiedArtists = stringResource(Res.string.verified_artists),

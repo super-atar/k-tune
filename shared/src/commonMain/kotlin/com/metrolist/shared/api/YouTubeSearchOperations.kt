@@ -497,7 +497,39 @@ internal class YouTubeSearchOperations(
         throwOnFailure: Boolean = false,
     ): SearchResultPage? =
         withContext(responseDecodeDispatcher) {
-            searchFilteredOnCaller(query, filter, continuation, recordSearchHistory, throwOnFailure)
+            if (filter == SearchFilter.YOUTUBE) {
+                searchYoutubeOnCaller(query, continuation, recordSearchHistory, throwOnFailure)
+            } else {
+                searchFilteredOnCaller(query, filter, continuation, recordSearchHistory, throwOnFailure)
+            }
+        }
+
+    // Regular YouTube search uses the web client and a different response layout than YouTube Music.
+    private suspend fun searchYoutubeOnCaller(
+        query: String,
+        continuation: String?,
+        recordSearchHistory: Boolean,
+        throwOnFailure: Boolean,
+    ): SearchResultPage? =
+        try {
+            val response =
+                innerTube
+                    .search(
+                        YouTubeClient.WEB,
+                        query = query.takeIf { continuation == null },
+                        params = SearchFilter.YOUTUBE.value.takeIf { continuation == null },
+                        continuation = continuation,
+                        setLogin = recordSearchHistory,
+                    ).also { check(it.status.isSuccess()) { "Search failed with HTTP ${it.status.value}" } }
+                    .bodyLimited<JsonObject>(FEED_RESPONSE_LIMIT)
+            val page = YouTubeWebSearchParser.parse(response)
+            // Only uploaders on the approved list are kept, matched by channel id.
+            page.copy(items = BlockedContent.filterItems(page.items))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (error: Exception) {
+            if (throwOnFailure) throw error
+            null
         }
 
     private suspend fun searchFilteredOnCaller(

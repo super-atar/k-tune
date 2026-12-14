@@ -1748,7 +1748,7 @@ class YouTubeRepository(
                     SearchFilter.ALBUM -> it is AlbumItem
                     SearchFilter.ARTIST -> it is ArtistItem
                     SearchFilter.FEATURED_PLAYLIST, SearchFilter.COMMUNITY_PLAYLIST -> it is PlaylistItem
-                    SearchFilter.PODCAST, SearchFilter.PROFILE -> false
+                    SearchFilter.PODCAST, SearchFilter.PROFILE, SearchFilter.YOUTUBE -> false
                 }
             }
         return SearchResultPage(local, onlineSearchFailed = wasConnected)
