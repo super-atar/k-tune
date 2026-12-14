@@ -32,6 +32,7 @@ import com.metrolist.shared.generated.resources.filter_downloaded
 import com.metrolist.shared.generated.resources.filter_episodes
 import com.metrolist.shared.generated.resources.filter_featured_playlists
 import com.metrolist.shared.generated.resources.filter_videos
+import com.metrolist.shared.generated.resources.filter_youtube
 import com.metrolist.shared.generated.resources.forgotten_favorites
 import com.metrolist.shared.generated.resources.grid_view
 import com.metrolist.shared.generated.resources.history_sort_listening_time
