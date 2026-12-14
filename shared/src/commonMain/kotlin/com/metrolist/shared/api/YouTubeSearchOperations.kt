@@ -47,6 +47,8 @@ internal class YouTubeSearchOperations(
 ) {
     private companion object {
         const val MAX_SEARCH_HISTORY_CLEAR_PAGES = 100
+        // Search parameter restricting regular YouTube results to channels.
+        const val YOUTUBE_CHANNELS_PARAMS = "EgIQAg%3D%3D"
         const val MAX_STALE_SEARCH_HISTORY_READS = 5
     }
 
@@ -523,8 +525,24 @@ internal class YouTubeSearchOperations(
                     ).also { check(it.status.isSuccess()) { "Search failed with HTTP ${it.status.value}" } }
                     .bodyLimited<JsonObject>(FEED_RESPONSE_LIMIT)
             val page = YouTubeWebSearchParser.parse(response)
+            // The first page leads with matching channels so a whole channel can be opened, not only single videos.
+            val channels =
+                if (continuation == null) {
+                    innerTube
+                        .search(
+                            YouTubeClient.WEB,
+                            query = query,
+                            params = YOUTUBE_CHANNELS_PARAMS,
+                            setLogin = false,
+                        ).takeIf { it.status.isSuccess() }
+                        ?.bodyLimited<JsonObject>(FEED_RESPONSE_LIMIT)
+                        ?.let(YouTubeWebSearchParser::parseChannels)
+                        .orEmpty()
+                } else {
+                    emptyList()
+                }
             // Only uploaders on the approved list are kept, matched by channel id.
-            page.copy(items = BlockedContent.filterItems(page.items))
+            page.copy(items = BlockedContent.filterItems(channels + page.items))
         } catch (e: CancellationException) {
             throw e
         } catch (error: Exception) {

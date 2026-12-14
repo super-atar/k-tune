@@ -1,5 +1,6 @@
 package com.metrolist.shared.api
 
+import com.metrolist.shared.model.ArtistItem
 import com.metrolist.shared.model.ArtistTiny
 import com.metrolist.shared.model.PlaylistItem
 import com.metrolist.shared.model.SearchResultPage
@@ -242,6 +243,51 @@ internal object YouTubeWebSearchParser {
                 ?.jsonPrimitive
                 ?.contentOrNull
         return PlaylistItem(id = id, title = title, thumbnail = thumbnail)
+    }
+
+    /** Parses channel results of a regular YouTube search. */
+    fun parseChannels(response: JsonObject): List<ArtistItem> {
+        val items = mutableListOf<ArtistItem>()
+
+        fun walk(element: JsonElement) {
+            when (element) {
+                is JsonObject -> {
+                    element["channelRenderer"]?.jsonObject?.let { parseChannel(it)?.let(items::add) }
+                    element.values.forEach(::walk)
+                }
+
+                is JsonArray -> {
+                    element.forEach(::walk)
+                }
+
+                else -> {}
+            }
+        }
+        walk(response)
+        return items.distinctBy { it.id }
+    }
+
+    private fun parseChannel(renderer: JsonObject): ArtistItem? {
+        val id = renderer["channelId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+        val title = renderer["title"]?.jsonObject?.runsText()?.takeIf { it.isNotBlank() } ?: return null
+        // Channel avatars come back as scheme-less URLs.
+        val thumbnail =
+            renderer["thumbnail"]
+                ?.jsonObject
+                ?.get("thumbnails")
+                ?.jsonArray
+                ?.lastOrNull()
+                ?.jsonObject
+                ?.get("url")
+                ?.jsonPrimitive
+                ?.contentOrNull
+                ?.let { if (it.startsWith("//")) "https:$it" else it }
+        val subscribers =
+            renderer["videoCountText"]
+                ?.jsonObject
+                ?.runsText()
+                ?: renderer["subscriberCountText"]?.jsonObject?.runsText()
+        return ArtistItem(id = id, title = title, thumbnail = thumbnail, subscribers = subscribers)
     }
 
     private fun parseVideo(renderer: JsonObject): SongItem? {
