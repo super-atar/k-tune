@@ -270,6 +270,7 @@ internal object YouTubeWebSearchParser {
     private fun parseChannel(renderer: JsonObject): ArtistItem? {
         val id = renderer["channelId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
         val title = renderer["title"]?.jsonObject?.runsText()?.takeIf { it.isNotBlank() } ?: return null
+        if (isTopicChannel(title)) return null
         // Channel avatars come back as scheme-less URLs.
         val thumbnail =
             renderer["thumbnail"]
@@ -306,6 +307,7 @@ internal object YouTubeWebSearchParser {
                 ?.takeIf { it.isNotBlank() }
                 ?: return null
         val ownerName = ownerRun["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (isTopicChannel(ownerName)) return null
         // Live streams and premieres have no length; they cannot be played as a track.
         val duration =
             parseDurationSeconds(
@@ -334,6 +336,12 @@ internal object YouTubeWebSearchParser {
             album = null,
             duration = duration,
         )
+    }
+
+    // Auto-generated YouTube Music "Topic" channels already appear in the music filters, so the YouTube tab skips them.
+    private fun isTopicChannel(name: String): Boolean {
+        val trimmed = name.trim()
+        return trimmed.endsWith("- Topic", ignoreCase = true) || trimmed.endsWith("- נושא")
     }
 
     private fun JsonObject.runsText(): String? =
