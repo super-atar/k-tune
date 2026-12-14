@@ -375,6 +375,8 @@ enum class SearchFilter(
     val value: String,
     val label: String,
 ) {
+    // Declared first so its chip sits right after "All".
+    YOUTUBE("EgIQAQ%3D%3D", "YouTube"),
     SONG("EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D", "Songs"),
     VIDEO("EgWKAQIQAWoKEAkQChAFEAMQBA%3D%3D", "Videos"),
     ALBUM("EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D", "Albums"),
@@ -384,7 +386,6 @@ enum class SearchFilter(
     PODCAST("EgWKAQJQAWoKEAkQChAFEAMQBA%3D%3D", "Podcasts"),
     EPISODE("EgWKAQJIAWoKEAkQChAFEAMQBA%3D%3D", "Episodes"),
     PROFILE("EgWKAQJYAWoSEAUQCRADEAQQEBAVEAoQDhAR", "Profiles"),
-    YOUTUBE("EgIQAQ%3D%3D", "YouTube"),
 }
 
 fun List<SearchFilter>.filterAvailableSearchFilters(
