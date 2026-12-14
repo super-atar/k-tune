@@ -213,7 +213,8 @@ internal fun ApprovedArtistsPanel(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            approved.forEach { artist ->
+            // An artist can have several approved channels (YouTube Music topic plus official), but is listed once.
+            approved.distinctBy { it.name }.forEach { artist ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = artist.name,
@@ -222,7 +223,11 @@ internal fun ApprovedArtistsPanel(
                     )
                     if (!fromSource) {
                         IconButton(
-                            onClick = { pendingAction = { BlockedContent.unapproveArtist(artist.id) } },
+                            onClick = {
+                                pendingAction = {
+                                    approved.filter { it.name == artist.name }.forEach { BlockedContent.unapproveArtist(it.id) }
+                                }
+                            },
                             shapes = IconButtonDefaults.shapes(),
                         ) {
                             Icon(MetrolistIcons.Filled.Remove, stringResource(Res.string.remove_approval))
