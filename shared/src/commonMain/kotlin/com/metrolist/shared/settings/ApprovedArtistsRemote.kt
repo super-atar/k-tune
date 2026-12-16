@@ -23,8 +23,10 @@ object ApprovedArtistsRemote {
     private const val MAX_RESPONSE_CHARACTERS = 1024 * 1024
     private const val BLOCKED_SONGS_FILE = "blocked-songs.txt"
     private const val DATI_ARTISTS_FILE = "approved-artists-dati.txt"
+    private const val SUGGEST_FORM_FILE = "suggest-form-url.txt"
     private const val REFRESH_INTERVAL_MS = 10L * 60L * 1_000L
 
+    private val SUGGEST_FORM_PREFIXES = listOf("https://forms.gle/", "https://docs.google.com/forms/")
     private val repoPattern = Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
     private val pathPattern = Regex("[A-Za-z0-9_./-]+")
     private val channelIdPattern = Regex("(?<![A-Za-z0-9_-])UC[A-Za-z0-9_-]{22}(?![A-Za-z0-9_-])")
@@ -147,6 +149,29 @@ object ApprovedArtistsRemote {
             throw e
         } catch (e: Exception) {
             Logger.w(TAG, "Dati artists refresh failed; keeping the previous list", e)
+        }
+    }
+
+    /**
+     * The suggestion form link sits next to the approved artists file, so it can change without an app update.
+     * Returns null when no file is published or it holds no Google Forms link.
+     */
+    suspend fun fetchSuggestFormUrl(): String? {
+        if (builtInUrl.isBlank()) return null
+        return try {
+            val response = GlobalYouTube.client.get(builtInUrl.substringBeforeLast('/') + "/" + SUGGEST_FORM_FILE)
+            if (!response.status.isSuccess()) return null
+            val body = response.bodyAsText()
+            if (body.length > MAX_RESPONSE_CHARACTERS) return null
+            body
+                .lineSequence()
+                .map { it.trim() }
+                .firstOrNull { line -> SUGGEST_FORM_PREFIXES.any { line.startsWith(it) } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(TAG, "Suggestion form link could not be loaded", e)
+            null
         }
     }
 

@@ -5812,4 +5812,11 @@
     <string name="approved_artists_resolve_progress">Checking %1$d of %2$d</string>
     <string name="approved_artists_resolve_done">Matched %1$d of %2$d artists. Copy the result into the file.</string>
     <string name="approved_artists_resolve_copy">Copy result</string>
+    <string name="suggest_artist">Suggest a singer</string>
+    <string name="suggest_artist_desc">Know a singer who is missing? Send the name and a link to the channel. Every suggestion is reviewed before it is added.</string>
+    <string name="suggest_artist_google">Send with a Google form</string>
+    <string name="suggest_artist_github">Open a suggestion on GitHub</string>
+    <string name="suggest_artist_github_note">GitHub needs an account, and the suggestion is public.</string>
+    <string name="suggest_artist_issue_title">Suggest a singer: </string>
+    <string name="suggest_artist_issue_body">Singer name:\n\nYouTube channel link:\n</string>
 </resources>

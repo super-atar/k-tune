@@ -312,6 +312,14 @@ internal fun SettingsUiRegistryBuilder.registerPrivacySettings(host: SharedSetti
                     ApprovedArtistsPanel(onOpenArtist = host.onOpenArtist, onSettingValueChanged = onSettingValueChanged)
                 }
             }
+            group("suggestArtist", stringResource(Res.string.suggest_artist)) {
+                custom(
+                    id = "suggestArtistPanel",
+                    title = stringResource(Res.string.suggest_artist),
+                ) { _ ->
+                    SuggestArtistPanel()
+                }
+            }
         }
     }
 

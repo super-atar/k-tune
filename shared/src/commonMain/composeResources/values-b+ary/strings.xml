@@ -2928,4 +2928,11 @@
   <string name="devtools_playback_benchmark_title">מבחן ביצועים ללקוחות הפעלה</string>
   <string name="devtools_playback_direct_clients">לקוחות כתובת ישירה</string>
   <string name="devtools_playback_sabr_clients">לקוחות SABR</string>
+  <string name="suggest_artist">הצע זמר</string>
+  <string name="suggest_artist_desc">מכיר זמר שחסר? שלח את השם וקישור לערוץ שלו. כל הצעה נבדקת לפני שהיא מתווספת.</string>
+  <string name="suggest_artist_google">שלח בטופס גוגל</string>
+  <string name="suggest_artist_github">פתח הצעה בגיטהאב</string>
+  <string name="suggest_artist_github_note">גיטהאב דורש חשבון, וההצעה פומבית.</string>
+  <string name="suggest_artist_issue_title">הצעת זמר: </string>
+  <string name="suggest_artist_issue_body">שם הזמר:\n\nקישור לערוץ ביוטיוב:\n</string>
 </resources>
