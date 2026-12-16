@@ -304,20 +304,20 @@ internal fun SettingsUiRegistryBuilder.registerPrivacySettings(host: SharedSetti
             icon = MetrolistIcons.Filled.Verified,
             tone = SettingsTone.GREEN,
         ) {
-            group("approvedArtistsMode", stringResource(Res.string.approved_artists)) {
-                custom(
-                    id = "approvedArtistsPanel",
-                    title = stringResource(Res.string.approved_artists),
-                ) { onSettingValueChanged ->
-                    ApprovedArtistsPanel(onOpenArtist = host.onOpenArtist, onSettingValueChanged = onSettingValueChanged)
-                }
-            }
             group("suggestArtist", stringResource(Res.string.suggest_artist)) {
                 custom(
                     id = "suggestArtistPanel",
                     title = stringResource(Res.string.suggest_artist),
                 ) { _ ->
                     SuggestArtistPanel()
+                }
+            }
+            group("approvedArtistsMode", stringResource(Res.string.approved_artists)) {
+                custom(
+                    id = "approvedArtistsPanel",
+                    title = stringResource(Res.string.approved_artists),
+                ) { onSettingValueChanged ->
+                    ApprovedArtistsPanel(onOpenArtist = host.onOpenArtist, onSettingValueChanged = onSettingValueChanged)
                 }
             }
         }
