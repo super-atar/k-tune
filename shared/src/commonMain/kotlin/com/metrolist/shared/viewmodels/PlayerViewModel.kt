@@ -774,6 +774,7 @@ class PlayerViewModel(
         if (!Settings.shared.isCanvasEnabled ||
             !Settings.shared.isAnimatedArtworkAllowedOnNetwork() ||
             !Settings.shared.musicVideoPlaybackEnabled ||
+            BlockedContent.isApprovedPodcastSong(song) ||
             CanvasContentSource.YOUTUBE_MUSIC_VIDEO !in CanvasContentSource.parseEnabled(Settings.shared.canvasEnabledSources)
         ) {
             return null

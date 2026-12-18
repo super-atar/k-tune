@@ -139,6 +139,12 @@ object BlockedContent {
     /** Podcast channels from the remote podcasts file. */
     fun approvedPodcasts(): List<ApprovedArtist> = lists().approvedPodcasts
 
+    /** Songs from an approved podcast channel are played as audio only. */
+    fun isApprovedPodcastSong(song: SongItem): Boolean {
+        val podcastIds = lists().approvedPodcastIds
+        return song.artists.any { artist -> artist.id?.let { it in podcastIds } == true }
+    }
+
     fun approveArtist(artist: ArtistTiny) {
         val id = artist.id ?: return
         approveArtist(id = id, name = artist.name, thumbnail = artist.thumbnail)

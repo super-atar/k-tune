@@ -481,7 +481,9 @@ private const val SABR_UPSWITCH_HEADROOM = 1.5
 internal fun SongItem.toAndroidContentHints(wantVideo: Boolean) =
     toContentHints().let { hints ->
         hints.copy(
-            wantVideo = wantVideo && Settings.shared.musicVideoPlaybackEnabled,
+            // Approved podcasts are audio only, whatever the video setting says.
+            wantVideo =
+                wantVideo && Settings.shared.musicVideoPlaybackEnabled && !BlockedContent.isApprovedPodcastSong(this@toAndroidContentHints),
             maxVideoHeight = androidVideoMaxHeight(Settings.shared.musicVideoQuality, hints.maxVideoHeight),
         )
     }
