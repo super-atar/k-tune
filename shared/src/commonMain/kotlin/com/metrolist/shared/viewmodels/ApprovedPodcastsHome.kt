@@ -6,12 +6,12 @@ import com.metrolist.shared.db.withHistoricalMetadata
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.podcasts
 import com.metrolist.shared.generated.resources.recently_played
+import com.metrolist.shared.model.Chip
 import com.metrolist.shared.model.HomePageData
-import com.metrolist.shared.model.EpisodeItem
 import com.metrolist.shared.model.HomeSection
 import com.metrolist.shared.model.PodcastItem
 import com.metrolist.shared.model.SongItem
-import com.metrolist.shared.model.isPodcastBrowseId
+import com.metrolist.shared.model.isPodcastChip
 import com.metrolist.shared.settings.BlockedContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -24,17 +24,21 @@ import org.jetbrains.compose.resources.getString
 internal object ApprovedPodcastsHome {
     private const val MAX_RECENT = 20
 
-    /** A filtered feed holding podcast shelves is the podcasts chip, whatever browse id YouTube gave the chip itself. */
-    fun isPodcastFeed(page: HomePageData): Boolean =
-        page.sections.any { section ->
-            section.browseId.isPodcastBrowseId() || section.items.any { it is PodcastItem || it is EpisodeItem }
-        }
+    // Browse id of our own chip. It starts with the podcast prefix, so the "hide podcasts" setting hides it too.
+    private const val CHIP_BROWSE_ID = "FEmusic_podcasts_approved"
 
-    /** Replaces a podcasts feed from YouTube with the approved-only page, keeping the chips YouTube sent. */
-    suspend fun approvedOnly(
-        page: HomePageData,
-        database: MusicDatabase,
-    ): HomePageData = if (isPodcastFeed(page)) load(database).copy(chips = page.chips) else page
+    @Volatile private var chipTitle: String? = null
+
+    suspend fun loadChipTitle() {
+        if (chipTitle == null) chipTitle = getString(Res.string.podcasts)
+    }
+
+    /** Drops every podcasts chip YouTube sent and adds our own chip, which is never loaded from YouTube. */
+    fun withOwnChip(chips: List<Chip>): List<Chip> {
+        val title = chipTitle ?: return chips
+        val others = chips.filterNot { it.isPodcastChip || it.title.trim().equals(title, ignoreCase = true) }
+        return others + Chip(title = title, params = null, browseId = CHIP_BROWSE_ID)
+    }
 
     suspend fun load(database: MusicDatabase): HomePageData {
         val sections = mutableListOf<HomeSection>()

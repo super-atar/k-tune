@@ -303,11 +303,7 @@ class HomeViewModel(
                 if (chip.isPodcastChip) {
                     ApprovedPodcastsHome.load(database)
                 } else {
-                    val page =
-                        ApprovedPodcastsHome.approvedOnly(
-                            GlobalYouTubeRepository.instance.getHomePageData(chip.params, chip.browseId ?: "FEmusic_home"),
-                            database,
-                        )
+                    val page = GlobalYouTubeRepository.instance.getHomePageData(chip.params, chip.browseId ?: "FEmusic_home")
                     page.copy(sections = prepareChipSections(page.sections))
                 }
             },
@@ -768,8 +764,7 @@ class HomeViewModel(
                                         if (browseId.isPodcastBrowseId()) {
                                             ApprovedPodcastsHome.load(database)
                                         } else {
-                                            val page = GlobalYouTubeRepository.instance.getHomePageData(params, browseId)
-                                            if (isFiltered) ApprovedPodcastsHome.approvedOnly(page, database) else page
+                                            GlobalYouTubeRepository.instance.getHomePageData(params, browseId)
                                         }
                                     }
                             }
@@ -812,6 +807,7 @@ class HomeViewModel(
                                 }
                             }
                         val homePageData = homePageDataDeferred.await().getOrThrow()
+                        ApprovedPodcastsHome.loadChipTitle()
                         loadedPrimaryPage = homePageData
                         primaryContinuation = homePageData.continuation
                         val rawHomeSections = homePageData.sections.withoutRegionalCharts(signedIn)
@@ -2514,7 +2510,7 @@ internal fun homeChipsForSelection(
     chips: List<Chip>,
     selectedChip: Chip?,
 ): List<Chip> =
-    chips.map { chip ->
+    ApprovedPodcastsHome.withOwnChip(chips).map { chip ->
         if (chip.title == selectedChip?.title) selectedChip else chip
     }
 
