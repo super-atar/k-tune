@@ -53,21 +53,24 @@ internal object ApprovedPodcastsHome {
         val sections = mutableListOf<HomeSection>()
         val recent = recentlyPlayed(database)
         if (recent.isNotEmpty()) {
-            sections += HomeSection(title = getString(Res.string.recently_played), items = recent)
+            sections += HomeSection(title = getString(Res.string.recently_played), items = recent.withoutImages())
         }
         val latest = latestEpisodes()
         if (latest.isNotEmpty()) {
-            sections += HomeSection(title = getString(Res.string.new_episodes), items = latest)
+            sections += HomeSection(title = getString(Res.string.new_episodes), items = latest.withoutImages())
         }
         val channels =
             BlockedContent.approvedPodcasts().map {
-                PodcastItem(id = it.id, title = it.name, thumbnail = it.thumbnail, channelId = it.id)
+                PodcastItem(id = it.id, title = it.name, thumbnail = null, channelId = it.id)
             }
         if (channels.isNotEmpty()) {
             sections += HomeSection(title = getString(Res.string.podcasts), items = channels)
         }
         return HomePageData(sections = sections)
     }
+
+    // The podcasts chip shows no pictures: items keep their data but lose the thumbnail, so the placeholder is drawn.
+    private fun List<SongItem>.withoutImages(): List<SongItem> = map { it.copy(thumbnail = null) }
 
     // The newest videos of every approved channel come from regular YouTube, mixed so each channel shows up early.
     private suspend fun latestEpisodes(): List<SongItem> =
