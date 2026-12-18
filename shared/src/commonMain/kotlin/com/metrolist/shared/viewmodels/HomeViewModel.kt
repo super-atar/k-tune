@@ -31,6 +31,7 @@ import com.metrolist.shared.model.heardInShortsItemIds
 import com.metrolist.shared.model.isLibrarySection
 import com.metrolist.shared.model.isNonMusicalVideo
 import com.metrolist.shared.model.isPodcast
+import com.metrolist.shared.model.isPodcastBrowseId
 import com.metrolist.shared.model.isPodcastChip
 import com.metrolist.shared.model.isQuickPicksSection
 import com.metrolist.shared.model.mergeAndDeduplicateHomeSections
@@ -298,8 +299,13 @@ class HomeViewModel(
     private val chipFeedPager =
         HomeChipFeedPager(
             loadFirst = { chip ->
-                val page = GlobalYouTubeRepository.instance.getHomePageData(chip.params, chip.browseId ?: "FEmusic_home")
-                page.copy(sections = prepareChipSections(page.sections))
+                // The podcasts chip lists only approved channels, so YouTube's own recommendations are not requested.
+                if (chip.isPodcastChip) {
+                    ApprovedPodcastsHome.load(database)
+                } else {
+                    val page = GlobalYouTubeRepository.instance.getHomePageData(chip.params, chip.browseId ?: "FEmusic_home")
+                    page.copy(sections = prepareChipSections(page.sections))
+                }
             },
             loadContinuation = { chip, token ->
                 val (sections, next) =
@@ -754,7 +760,12 @@ class HomeViewModel(
                             async {
                                 primaryPageOverride?.let { Result.success(it) }
                                     ?: homeRequestResult("primary home") {
-                                        GlobalYouTubeRepository.instance.getHomePageData(params, browseId)
+                                        // The podcasts chip is built from approved channels only, never from YouTube's feed.
+                                        if (browseId.isPodcastBrowseId()) {
+                                            ApprovedPodcastsHome.load(database)
+                                        } else {
+                                            GlobalYouTubeRepository.instance.getHomePageData(params, browseId)
+                                        }
                                     }
                             }
                         val authenticatedSpeedDialSectionsDeferred =
