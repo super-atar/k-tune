@@ -303,7 +303,11 @@ class HomeViewModel(
                 if (chip.isPodcastChip) {
                     ApprovedPodcastsHome.load(database)
                 } else {
-                    val page = GlobalYouTubeRepository.instance.getHomePageData(chip.params, chip.browseId ?: "FEmusic_home")
+                    val page =
+                        ApprovedPodcastsHome.approvedOnly(
+                            GlobalYouTubeRepository.instance.getHomePageData(chip.params, chip.browseId ?: "FEmusic_home"),
+                            database,
+                        )
                     page.copy(sections = prepareChipSections(page.sections))
                 }
             },
@@ -764,7 +768,8 @@ class HomeViewModel(
                                         if (browseId.isPodcastBrowseId()) {
                                             ApprovedPodcastsHome.load(database)
                                         } else {
-                                            GlobalYouTubeRepository.instance.getHomePageData(params, browseId)
+                                            val page = GlobalYouTubeRepository.instance.getHomePageData(params, browseId)
+                                            if (isFiltered) ApprovedPodcastsHome.approvedOnly(page, database) else page
                                         }
                                     }
                             }

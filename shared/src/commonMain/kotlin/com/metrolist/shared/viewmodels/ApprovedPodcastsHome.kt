@@ -7,9 +7,11 @@ import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.podcasts
 import com.metrolist.shared.generated.resources.recently_played
 import com.metrolist.shared.model.HomePageData
+import com.metrolist.shared.model.EpisodeItem
 import com.metrolist.shared.model.HomeSection
 import com.metrolist.shared.model.PodcastItem
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.model.isPodcastBrowseId
 import com.metrolist.shared.settings.BlockedContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -21,6 +23,18 @@ import org.jetbrains.compose.resources.getString
  */
 internal object ApprovedPodcastsHome {
     private const val MAX_RECENT = 20
+
+    /** A filtered feed holding podcast shelves is the podcasts chip, whatever browse id YouTube gave the chip itself. */
+    fun isPodcastFeed(page: HomePageData): Boolean =
+        page.sections.any { section ->
+            section.browseId.isPodcastBrowseId() || section.items.any { it is PodcastItem || it is EpisodeItem }
+        }
+
+    /** Replaces a podcasts feed from YouTube with the approved-only page, keeping the chips YouTube sent. */
+    suspend fun approvedOnly(
+        page: HomePageData,
+        database: MusicDatabase,
+    ): HomePageData = if (isPodcastFeed(page)) load(database).copy(chips = page.chips) else page
 
     suspend fun load(database: MusicDatabase): HomePageData {
         val sections = mutableListOf<HomeSection>()
