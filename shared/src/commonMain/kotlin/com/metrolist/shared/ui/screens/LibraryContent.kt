@@ -1096,14 +1096,11 @@ internal fun List<YTItem>.filterForLibrary(
                 }
 
                 LibraryFilter.PODCASTS -> {
-                    // Approved podcast channels are listed even when the account has saved none.
-                    val saved = visible.filterIsInstance<PodcastItem>()
-                    val savedIds = saved.mapTo(mutableSetOf()) { it.id }
-                    saved +
-                        BlockedContent
-                            .approvedPodcasts()
-                            .map { PodcastItem(id = it.id, title = it.name, thumbnail = it.thumbnail, channelId = it.id) }
-                            .filter { it.id !in savedIds && HiddenLibraryItem.from(it).key !in hiddenItemKeys }
+                    // The podcasts tab lists only the approved podcast channels, never the podcasts saved in the account.
+                    BlockedContent
+                        .approvedPodcasts()
+                        .map { PodcastItem(id = it.id, title = it.name, thumbnail = it.thumbnail, channelId = it.id) }
+                        .filter { HiddenLibraryItem.from(it).key !in hiddenItemKeys }
                 }
 
                 null -> {

@@ -159,7 +159,7 @@ If a change breaks an existing test that falls outside the list, delete that tes
 - תיקון שורות ריקות בדף הבית (גובה `HomeGallery` לפי `visibleRows`).
 - פיצול חרדים/דתיים (קוד ב-main, קובץ `approved-artists-dati.txt` בריפו הרשימות).
 - לשונית "יוטיוב" בחיפוש (אחרי "הכל", בלי ערוצי Topic), וערוצים רשמיים ברשימה (323 נוספו ב-`approved-artists.txt`). הלוח "זמרים מאושרים" מציג כל זמר פעם אחת.
-- פודקאסטים מאושרים: קובץ `approved-podcasts.txt` בריפו הרשימות (מזהה ערוץ ושם, 12 ערוצים). נטען ב-`ApprovedArtistsRemote.refreshApprovedPodcasts`, נשמר ב-`remoteApprovedPodcastsJson`, ומיוצג ב-`BlockedContent.approvedPodcasts()`. המזהים נחשבים מאושרים לסינון (שירים, ערוצים, פרקים) לכל קהל, ולא מופיעים ברשימת הזמרים. הלשונית "פודקאסטים" בספרייה מציגה אותם גם בלי פודקאסטים שמורים (`filterForLibrary`), ולחיצה פותחת את עמוד הערוץ (`routeForMobileItem`, מזהה שמתחיל ב-UC). אין תמונות ממוזערות עדיין. רק אנדרואיד נבדק בבנייה.
+- פודקאסטים מאושרים: קובץ `approved-podcasts.txt` בריפו הרשימות (מזהה ערוץ ושם, 12 ערוצים). נטען ב-`ApprovedArtistsRemote.refreshApprovedPodcasts`, נשמר ב-`remoteApprovedPodcastsJson`, ומיוצג ב-`BlockedContent.approvedPodcasts()`. המזהים נחשבים מאושרים לסינון (שירים, ערוצים, פרקים) לכל קהל, ולא מופיעים ברשימת הזמרים. הלשונית "פודקאסטים" בספרייה מציגה רק אותם ולא את הפודקאסטים השמורים בחשבון (`filterForLibrary`), ולחיצה פותחת את עמוד הערוץ (`routeForMobileItem`, מזהה שמתחיל ב-UC). אין תמונות ממוזערות עדיין. רק אנדרואיד נבדק בבנייה.
 - "הצע זמר" (`SuggestArtistPanel`, בעמוד "זמרים מאושרים"): כפתור לטופס גוגל וכפתור ל-Issue בגיטהאב של k-tune. קישור הטופס נקרא מ-`suggest-form-url.txt` בריפו הרשימות (רק קישור forms.gle או docs.google.com/forms); בלי הקובץ מוצג רק כפתור גיטהאב. הצעות אף פעם לא מתווספות אוטומטית.
 
 ### בעבודה
