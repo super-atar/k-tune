@@ -137,7 +137,7 @@ object BlockedContent {
     fun approvedArtists(): List<ApprovedArtist> = lists().approvedArtists
 
     /** Podcast channels from the remote podcasts file. */
-    fun approvedPodcasts(): List<ApprovedArtist> = lists().approvedPodcasts
+    fun approvedPodcasts(): List<ApprovedArtist> = lists().approvedPodcasts.also { podcasts -> podcasts.forEach { PodcastImages.mark(it.thumbnail) } }
 
     /** Songs from an approved podcast channel are played as audio only. */
     fun isApprovedPodcastSong(song: SongItem): Boolean {
@@ -179,6 +179,30 @@ object BlockedContent {
     fun isBlocked(item: YTItem): Boolean = isBlocked(item, snapshot())
 
     fun isBlocked(
+        item: YTItem,
+        snapshot: SongBlockSnapshot,
+    ): Boolean {
+        markPodcastImage(item, snapshot)
+        return isBlockedItem(item, snapshot)
+    }
+
+    // Pictures of approved podcast channels and their episodes are marked so the image loader skips them.
+    private fun markPodcastImage(
+        item: YTItem,
+        snapshot: SongBlockSnapshot,
+    ) {
+        val ids = snapshot.approvedPodcastIds
+        val channelId =
+            when (item) {
+                is PodcastItem -> item.channelId
+                is EpisodeItem -> item.author?.id
+                is ArtistItem -> item.id
+                else -> null
+            }
+        if (channelId != null && channelId in ids) PodcastImages.mark(item.thumbnail)
+    }
+
+    private fun isBlockedItem(
         item: YTItem,
         snapshot: SongBlockSnapshot,
     ): Boolean =
@@ -398,7 +422,7 @@ data class SongBlockSnapshot internal constructor(
     private val artistNames: Set<String>,
     private val approvedOnly: Boolean,
     private val approvedArtistIds: Set<String>,
-    private val approvedPodcastIds: Set<String>,
+    internal val approvedPodcastIds: Set<String>,
     private val explicitOnly: Boolean,
     private val hideExplicit: Boolean,
     private val hideVideoSongs: Boolean,
@@ -447,6 +471,7 @@ data class SongBlockSnapshot internal constructor(
     internal fun isOutsideApprovedArtistIds(artistIds: Collection<String>): Boolean = approvedOnly && artistIds.none { it in approvedArtistIds || it in approvedPodcastIds }
 
     fun isBlocked(song: SongItem): Boolean {
+        if (song.artists.any { artist -> artist.id?.let { it in approvedPodcastIds } == true }) PodcastImages.mark(song.thumbnail)
         if (song.isUnavailable) return false
         return song.id in songIds ||
             song.artists.any { it.isBlockedBy(artistIds, artistNames) } ||

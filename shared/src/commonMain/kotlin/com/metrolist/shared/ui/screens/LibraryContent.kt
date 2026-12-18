@@ -1099,7 +1099,7 @@ internal fun List<YTItem>.filterForLibrary(
                     // The podcasts tab lists only the approved podcast channels, never the podcasts saved in the account.
                     BlockedContent
                         .approvedPodcasts()
-                        .map { PodcastItem(id = it.id, title = it.name, thumbnail = it.thumbnail, channelId = it.id) }
+                        .map { PodcastItem(id = it.id, title = it.name, thumbnail = null, channelId = it.id) }
                         .filter { HiddenLibraryItem.from(it).key !in hiddenItemKeys }
                 }
 
