@@ -4,6 +4,7 @@ import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.entities.toSongItem
 import com.metrolist.shared.db.withHistoricalMetadata
 import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.new_episodes
 import com.metrolist.shared.generated.resources.podcasts
 import com.metrolist.shared.generated.resources.recently_played
 import com.metrolist.shared.model.Chip
@@ -13,8 +14,14 @@ import com.metrolist.shared.model.PodcastItem
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.isPodcastChip
 import com.metrolist.shared.settings.BlockedContent
+import com.metrolist.shared.state.GlobalYouTubeRepository
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.jetbrains.compose.resources.getString
 
 /**
@@ -23,6 +30,8 @@ import org.jetbrains.compose.resources.getString
  */
 internal object ApprovedPodcastsHome {
     private const val MAX_RECENT = 20
+    private const val VIDEOS_PER_CHANNEL = 3
+    private const val CONCURRENT_REQUESTS = 3
 
     // Browse id of our own chip. It starts with the podcast prefix, so the "hide podcasts" setting hides it too.
     private const val CHIP_BROWSE_ID = "FEmusic_podcasts_approved"
@@ -46,6 +55,10 @@ internal object ApprovedPodcastsHome {
         if (recent.isNotEmpty()) {
             sections += HomeSection(title = getString(Res.string.recently_played), items = recent)
         }
+        val latest = latestEpisodes()
+        if (latest.isNotEmpty()) {
+            sections += HomeSection(title = getString(Res.string.new_episodes), items = latest)
+        }
         val channels =
             BlockedContent.approvedPodcasts().map {
                 PodcastItem(id = it.id, title = it.name, thumbnail = it.thumbnail, channelId = it.id)
@@ -55,6 +68,21 @@ internal object ApprovedPodcastsHome {
         }
         return HomePageData(sections = sections)
     }
+
+    // The newest videos of every approved channel come from regular YouTube, mixed so each channel shows up early.
+    private suspend fun latestEpisodes(): List<SongItem> =
+        coroutineScope {
+            val gate = Semaphore(CONCURRENT_REQUESTS)
+            val perChannel =
+                BlockedContent
+                    .approvedPodcasts()
+                    .map { channel ->
+                        async { gate.withPermit { GlobalYouTubeRepository.instance.getYoutubeChannelVideos(channel.id) } }
+                    }.awaitAll()
+            (0 until VIDEOS_PER_CHANNEL)
+                .flatMap { index -> perChannel.mapNotNull { it.getOrNull(index) } }
+                .distinctBy { it.id }
+        }
 
     // History is newest first; keep the latest play of each song from an approved podcast channel.
     private suspend fun recentlyPlayed(database: MusicDatabase): List<SongItem> =

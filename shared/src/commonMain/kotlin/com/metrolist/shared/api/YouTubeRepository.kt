@@ -882,6 +882,17 @@ class YouTubeRepository(
             emptyMap()
         }
 
+    /** Latest videos of a regular YouTube channel (not YouTube Music), newest first; empty when the request fails. */
+    suspend fun getYoutubeChannelVideos(channelId: String): List<SongItem> =
+        try {
+            YouTubeWebSearchParser.parseChannelVideos(youtubeChannelTab(channelId, YOUTUBE_CHANNEL_VIDEOS_PARAMS), channelId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (error: Exception) {
+            YtLogger.e(TAG, "getYoutubeChannelVideos failed type=${error::class.simpleName ?: "unknown"}")
+            emptyList()
+        }
+
     private suspend fun youtubeChannelTab(
         channelId: String,
         params: String,
