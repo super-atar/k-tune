@@ -54,6 +54,7 @@ object BlockedContent {
         val approvedArtists: String,
         val remoteSongIds: String,
         val remoteDatiArtistsJson: String,
+        val remoteApprovedPodcastsJson: String,
         val audience: String,
     )
 
@@ -91,6 +92,10 @@ object BlockedContent {
                     if (sources.audience == ApprovedAudience.BOTH) decodeArtists(sources.remoteDatiArtistsJson) else emptyList()
             ).distinctBy { it.id }
         val approvedArtistIds = approvedArtists.map { it.id }.toSet()
+
+        // Approved podcast channels count for every audience and never appear in the approved artists list.
+        val approvedPodcasts = decodeArtists(sources.remoteApprovedPodcastsJson).distinctBy { it.id }
+        val approvedPodcastIds = approvedPodcasts.map { it.id }.toSet()
     }
 
     private val cacheLock = SynchronizedObject()
@@ -108,6 +113,7 @@ object BlockedContent {
                 settings.approvedArtistsJson,
                 settings.remoteBlockedSongIds,
                 settings.remoteDatiArtistsJson,
+                settings.remoteApprovedPodcastsJson,
                 settings.approvedAudience,
             )
         return synchronized(cacheLock) {
@@ -129,6 +135,9 @@ object BlockedContent {
     internal var approvedOnlyEnforced: Boolean = true
 
     fun approvedArtists(): List<ApprovedArtist> = lists().approvedArtists
+
+    /** Podcast channels from the remote podcasts file. */
+    fun approvedPodcasts(): List<ApprovedArtist> = lists().approvedPodcasts
 
     fun approveArtist(artist: ArtistTiny) {
         val id = artist.id ?: return
@@ -363,6 +372,7 @@ object BlockedContent {
             artistNames = lists.artistNames,
             approvedOnly = approvedOnlyEnforced,
             approvedArtistIds = lists.approvedArtistIds,
+            approvedPodcastIds = lists.approvedPodcastIds,
             explicitOnly = Settings.shared.explicitOnly,
             hideExplicit = Settings.shared.hideExplicit,
             hideVideoSongs = Settings.shared.hideVideoSongs,
@@ -382,6 +392,7 @@ data class SongBlockSnapshot internal constructor(
     private val artistNames: Set<String>,
     private val approvedOnly: Boolean,
     private val approvedArtistIds: Set<String>,
+    private val approvedPodcastIds: Set<String>,
     private val explicitOnly: Boolean,
     private val hideExplicit: Boolean,
     private val hideVideoSongs: Boolean,
@@ -404,7 +415,8 @@ data class SongBlockSnapshot internal constructor(
         when (item) {
             is ArtistItem -> isHiddenFromHome(item)
             is PlaylistItem -> approvedOnly && !item.isLocal
-            is PodcastItem, is EpisodeItem -> approvedOnly
+            is PodcastItem -> approvedOnly && !isApprovedPodcastChannel(item.channelId)
+            is EpisodeItem -> approvedOnly && !isApprovedPodcastChannel(item.author?.id)
             else -> false
         }
 
@@ -412,17 +424,21 @@ data class SongBlockSnapshot internal constructor(
         approvedOnly &&
             when (item) {
                 is SongItem, is AlbumItem -> false
-                is ArtistItem -> item.id !in approvedArtistIds
+                is ArtistItem -> item.id !in approvedArtistIds && item.id !in approvedPodcastIds
+                is PodcastItem -> !isApprovedPodcastChannel(item.channelId)
+                is EpisodeItem -> !isApprovedPodcastChannel(item.author?.id)
                 else -> true
             }
+
+    private fun isApprovedPodcastChannel(channelId: String?): Boolean = channelId != null && channelId in approvedPodcastIds
 
     // With approved-only mode on, content is allowed only when at least one of its artists is approved.
     // Approval is matched by channel id only: a name can belong to a different, unapproved artist.
     internal fun isOutsideApprovedArtists(artists: List<ArtistTiny>): Boolean =
-        approvedOnly && artists.none { artist -> artist.id?.takeIf(String::isNotBlank)?.let { it in approvedArtistIds } == true }
+        approvedOnly && artists.none { artist -> artist.id?.takeIf(String::isNotBlank)?.let { it in approvedArtistIds || it in approvedPodcastIds } == true }
 
     // True when none of the given artist channel ids is approved.
-    internal fun isOutsideApprovedArtistIds(artistIds: Collection<String>): Boolean = approvedOnly && artistIds.none { it in approvedArtistIds }
+    internal fun isOutsideApprovedArtistIds(artistIds: Collection<String>): Boolean = approvedOnly && artistIds.none { it in approvedArtistIds || it in approvedPodcastIds }
 
     fun isBlocked(song: SongItem): Boolean {
         if (song.isUnavailable) return false

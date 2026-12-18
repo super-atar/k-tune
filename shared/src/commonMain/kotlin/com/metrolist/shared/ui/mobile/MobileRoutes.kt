@@ -108,7 +108,8 @@ internal sealed interface MobileDeepLink {
 internal fun routeForMobileItem(item: YTItem): MobileRoute? =
     when (item) {
         is PodcastItem -> {
-            MobileRoute.Podcast(item.id, item.title)
+            // An approved podcast channel carries its YouTube channel id, so it opens the channel page.
+            if (item.id.startsWith("UC")) MobileRoute.Artist(item.id, item.title) else MobileRoute.Podcast(item.id, item.title)
         }
 
         is PlaylistItem -> {

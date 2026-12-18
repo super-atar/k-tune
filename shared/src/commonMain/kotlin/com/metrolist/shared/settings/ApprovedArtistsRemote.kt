@@ -23,6 +23,7 @@ object ApprovedArtistsRemote {
     private const val MAX_RESPONSE_CHARACTERS = 1024 * 1024
     private const val BLOCKED_SONGS_FILE = "blocked-songs.txt"
     private const val DATI_ARTISTS_FILE = "approved-artists-dati.txt"
+    private const val PODCASTS_FILE = "approved-podcasts.txt"
     private const val SUGGEST_FORM_FILE = "suggest-form-url.txt"
     private const val REFRESH_INTERVAL_MS = 10L * 60L * 1_000L
 
@@ -95,6 +96,7 @@ object ApprovedArtistsRemote {
             BlockedContent.contentFiltersChanged()
             refreshBlockedSongs()
             refreshDatiArtists()
+            refreshApprovedPodcasts()
             // Report the artists actually in force, so the Haredi and Dati choice shows both lists in the count.
             Result.success(BlockedContent.approvedArtists().size)
         } catch (e: CancellationException) {
@@ -149,6 +151,29 @@ object ApprovedArtistsRemote {
             throw e
         } catch (e: Exception) {
             Logger.w(TAG, "Dati artists refresh failed; keeping the previous list", e)
+        }
+    }
+
+    /** The approved podcasts file sits next to the artists file, in the same format. A missing file means no podcasts. */
+    private suspend fun refreshApprovedPodcasts() {
+        if (builtInUrl.isBlank()) return
+        try {
+            val response = GlobalYouTube.client.get(builtInUrl.substringBeforeLast('/') + "/" + PODCASTS_FILE)
+            val podcasts =
+                if (response.status.value == 404) {
+                    emptyList()
+                } else {
+                    check(response.status.isSuccess()) { "Approved podcasts request failed (${response.status.value})" }
+                    val body = response.bodyAsText()
+                    check(body.length <= MAX_RESPONSE_CHARACTERS) { "Approved podcasts file is too large" }
+                    parse(body)
+                }
+            Settings.shared.remoteApprovedPodcastsJson = json.encodeToString(podcasts)
+            BlockedContent.contentFiltersChanged()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(TAG, "Approved podcasts refresh failed; keeping the previous list", e)
         }
     }
 

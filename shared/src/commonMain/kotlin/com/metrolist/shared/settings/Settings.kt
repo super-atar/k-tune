@@ -893,6 +893,9 @@ class Settings(
     /** Dati artists from the remote Dati file, a JSON list of approved artists. Used only for the Haredi and Dati choice. */
     var remoteDatiArtistsJson by preference("[]")
 
+    /** Approved podcast channels from the remote podcasts file, a JSON list. They are approved for every audience. */
+    var remoteApprovedPodcastsJson by preference("[]")
+
     /** One of [ApprovedAudience]; empty until the user chooses, and never changed afterwards. */
     var approvedAudience by preference("")
 
@@ -1460,6 +1463,7 @@ class Settings(
                     "approvedArtistsSourceUpdatedAt",
                     "remoteBlockedSongIds",
                     "remoteDatiArtistsJson",
+                    "remoteApprovedPodcastsJson",
                     "approvedAudience",
                     "videoClipsChoiceMade",
                     SpeedDialArtworkRefreshTimesKey,
