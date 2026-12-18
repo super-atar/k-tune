@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -24,12 +25,49 @@ import coil3.compose.rememberConstraintsSizeResolver
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Scale
+import com.metrolist.shared.settings.PodcastImages
+import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.player.ShareMiniPlayerArtwork
 import com.metrolist.shared.utils.isDesktop
 import com.metrolist.shared.utils.rememberCachedArtworkPreview
 
 @Composable
 fun AsyncImage(
+    url: String?,
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null,
+    contentScale: ContentScale = ContentScale.Crop,
+    alignment: Alignment = Alignment.Center,
+    shape: Shape? = null,
+    error: Painter? = null,
+    previewUrl: String? = null,
+    saturation: Float = 1f,
+) {
+    // Pictures of approved podcast channels are never loaded; a microphone is shown in their place.
+    if (PodcastImages.isMarked(url)) {
+        PodcastMicrophone(if (shape != null) modifier.clip(shape) else modifier)
+    } else {
+        LoadedAsyncImage(url, modifier, contentDescription, contentScale, alignment, shape, error, previewUrl, saturation)
+    }
+}
+
+@Composable
+private fun PodcastMicrophone(modifier: Modifier) {
+    Box(
+        modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = MetrolistIcons.Rounded.Mic,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxSize(0.5f),
+        )
+    }
+}
+
+@Composable
+private fun LoadedAsyncImage(
     url: String?,
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
