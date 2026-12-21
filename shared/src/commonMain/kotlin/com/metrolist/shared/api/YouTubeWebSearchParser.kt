@@ -88,6 +88,37 @@ internal object YouTubeWebSearchParser {
         return items.distinctBy { it.id }
     }
 
+    /** Token that loads the next page of a channel's videos tab or of its continuation response; null on the last page. */
+    fun channelVideosContinuation(response: JsonObject): String? {
+        var token: String? = null
+
+        fun walk(element: JsonElement) {
+            when (element) {
+                is JsonObject -> {
+                    element["continuationItemRenderer"]
+                        ?.jsonObject
+                        ?.get("continuationEndpoint")
+                        ?.jsonObject
+                        ?.get("continuationCommand")
+                        ?.jsonObject
+                        ?.get("token")
+                        ?.jsonPrimitive
+                        ?.contentOrNull
+                        ?.let { token = it }
+                    element.values.forEach(::walk)
+                }
+
+                is JsonArray -> {
+                    element.forEach(::walk)
+                }
+
+                else -> {}
+            }
+        }
+        walk(response)
+        return token
+    }
+
     private fun parseChannelVideoRenderer(
         renderer: JsonObject,
         artists: List<ArtistTiny>,

@@ -145,6 +145,7 @@ internal const val FEED_RESPONSE_LIMIT = 16 * 1024 * 1024
 
 // Browse parameter selecting the Videos tab of a regular YouTube channel.
 private const val YOUTUBE_CHANNEL_VIDEOS_PARAMS = "EgZ2aWRlb3PyBgQKAjoA"
+private const val CHANNEL_VIDEO_EXTRA_PAGES = 10
 
 // Browse parameter selecting the Playlists tab of a regular YouTube channel.
 private const val YOUTUBE_CHANNEL_PLAYLISTS_PARAMS = "EglwbGF5bGlzdHPyBgQKAkIA"
@@ -866,8 +867,12 @@ class YouTubeRepository(
     private suspend fun getYoutubeSections(channelId: String): Map<String, List<YTItem>> =
         try {
             val sections = linkedMapOf<String, List<YTItem>>()
+            // Approved podcast channels list every video, other channels only the first page.
+            val allVideos = BlockedContent.approvedPodcasts().any { it.id == channelId }
             val videos = youtubeChannelTab(channelId, YOUTUBE_CHANNEL_VIDEOS_PARAMS)
-            YouTubeWebSearchParser.parseChannelVideos(videos, channelId).takeIf { it.isNotEmpty() }?.let {
+            val firstPage = YouTubeWebSearchParser.parseChannelVideos(videos, channelId)
+            val channelVideos = if (allVideos) firstPage + moreChannelVideos(videos, channelId) else firstPage
+            channelVideos.distinctBy { it.id }.takeIf { it.isNotEmpty() }?.let {
                 sections[getString(Res.string.youtube_channel_videos)] = it
             }
             val playlists = youtubeChannelTab(channelId, YOUTUBE_CHANNEL_PLAYLISTS_PARAMS)
@@ -881,6 +886,26 @@ class YouTubeRepository(
             YtLogger.e(TAG, "getYoutubeSections failed type=${error::class.simpleName ?: "unknown"}")
             emptyMap()
         }
+
+    // Follows the continuation tokens of the videos tab, newest first, up to a page limit that keeps the request count bounded.
+    private suspend fun moreChannelVideos(
+        firstResponse: JsonObject,
+        channelId: String,
+    ): List<SongItem> {
+        val videos = mutableListOf<SongItem>()
+        val seen = mutableSetOf<String>()
+        var token = YouTubeWebSearchParser.channelVideosContinuation(firstResponse)
+        var pages = 0
+        while (token != null && pages < CHANNEL_VIDEO_EXTRA_PAGES && seen.add(token)) {
+            val response = innerTube.browse(YouTubeClient.WEB, continuation = token)
+            check(response.status.isSuccess()) { "Channel videos continuation failed with HTTP ${response.status.value}" }
+            val page = response.bodyLimited<JsonObject>(FEED_RESPONSE_LIMIT)
+            videos += YouTubeWebSearchParser.parseChannelVideos(page, channelId)
+            token = YouTubeWebSearchParser.channelVideosContinuation(page)
+            pages++
+        }
+        return videos
+    }
 
     /** Latest videos of a regular YouTube channel (not YouTube Music), newest first; empty when the request fails. */
     suspend fun getYoutubeChannelVideos(channelId: String): List<SongItem> =
