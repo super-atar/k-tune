@@ -2,6 +2,7 @@ package com.metrolist.shared.api
 
 import com.metrolist.innertubex.InnerTube
 import com.metrolist.shared.model.SearchFilter
+import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.Settings
 import com.russhwolf.settings.MapSettings
 import io.ktor.client.HttpClient
@@ -34,11 +35,14 @@ class YouTubeAccountParserTest {
     fun setUp() {
         previousSettings = Settings.sharedOverrideForTest()
         Settings.replaceSharedForTest(Settings(MapSettings()))
+        // The fixtures have no approved artist, so the approved-only filter would drop them.
+        BlockedContent.approvedOnlyEnforced = false
     }
 
     @AfterTest
     fun tearDown() {
         Settings.replaceSharedForTest(previousSettings)
+        BlockedContent.approvedOnlyEnforced = true
     }
 
     private val songRow =
