@@ -165,6 +165,13 @@ If a change breaks an existing test that falls outside the list, delete that tes
 - במקום תמונה חסומה של פודקאסט מוצג סמל מיקרופון: `AsyncImage` המשותף בודק `PodcastImages.isMarked(url)` ומצייר `PodcastMicrophone` (רקע surfaceContainerHigh ו-`MetrolistIcons.Rounded.Mic`) בלי לטעון כלום. לא מכסה את התראת המדיה ומסך הנעילה. לא נבדק במכשיר.
 - "הצע זמר" (`SuggestArtistPanel`, בעמוד "זמרים מאושרים"): כפתור לטופס גוגל וכפתור ל-Issue בגיטהאב של k-tune. קישור הטופס נקרא מ-`suggest-form-url.txt` בריפו הרשימות (רק קישור forms.gle או docs.google.com/forms); בלי הקובץ מוצג רק כפתור גיטהאב. הצעות אף פעם לא מתווספות אוטומטית.
 
+### סנכרון עם Metrolist המקורי (ענף chore/sync-upstream-2, לא ממוזג ל-main)
+- מוזג upstream/main (כ-1460 קומיטים, 51 קבצים בקונפליקט) לענף נפרד. בנייה debug ירוקה (כולל בדיקות היחידה), אבל לא נבדק במכשיר ולא נבנו שולחן עבודה ו-iOS.
+- נשמרו: מיתוג K-tune, סינון מאושרים (`BlockedContent`), פודקאסטים בלי תמונות (מיקרופון ב-`AsyncImage`), בלי Wrapped, בלי Listen Together בדף האינטגרציות, עברית ב-`values-b+ary` בלבד.
+- שינויים מ-upstream שחשוב להכיר: flavors `standard`/`foss` (משימות `assembleStandardDebug` ודומיהן), `innerTubeXVersion` הוא hash של קומיט, חיפוש משתמש ב-`SearchContinuation`, וכל `Res.string` חדש דורש import מפורש.
+- בדיקות של upstream שמניחות שירים בלי זמר מכבות את הסינון עם `BlockedContent.approvedOnlyEnforced = false`.
+- לפני מיזוג ל-main: לבדוק במכשיר שהסינון למאושרים עובד, שהעברית וה-RTL תקינים, ושמיקרופון הפודקאסטים מוצג.
+
 ### בעבודה
 - הכול כבר ב-main: שורת "שירים חדשים" (עוקבים והאזנה קודם, השלמה אקראית), שורת "בשבילך" (רדיו לפי השירים המושמעים ב-90 יום, מסונן למאושרים) והגדרות שטוחות. הקוד עוד לא נבדק במכשיר.
 - בנייה סופית אחת של main רצה ונשלחת למני כקישור ישיר ל-APK.
