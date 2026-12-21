@@ -658,7 +658,7 @@ internal class YouTubeSearchOperations(
     // Regular YouTube search uses the web client and a different response layout than YouTube Music.
     private suspend fun searchYoutubeOnCaller(
         query: String,
-        continuation: String?,
+        continuation: SearchContinuation?,
         recordSearchHistory: Boolean,
         throwOnFailure: Boolean,
     ): SearchResultPage? =
@@ -669,7 +669,7 @@ internal class YouTubeSearchOperations(
                         YouTubeClient.WEB,
                         query = query.takeIf { continuation == null },
                         params = SearchFilter.YOUTUBE.value.takeIf { continuation == null },
-                        continuation = continuation,
+                        continuation = continuation?.token,
                         setLogin = recordSearchHistory,
                     ).also { check(it.status.isSuccess()) { "Search failed with HTTP ${it.status.value}" } }
                     .bodyLimited<JsonObject>(FEED_RESPONSE_LIMIT)

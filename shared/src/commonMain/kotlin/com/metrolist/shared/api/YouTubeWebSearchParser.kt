@@ -3,6 +3,7 @@ package com.metrolist.shared.api
 import com.metrolist.shared.model.ArtistItem
 import com.metrolist.shared.model.ArtistTiny
 import com.metrolist.shared.model.PlaylistItem
+import com.metrolist.shared.model.SearchContinuation
 import com.metrolist.shared.model.SearchResultPage
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.YTItem
@@ -48,7 +49,7 @@ internal object YouTubeWebSearchParser {
             }
         }
         walk(response)
-        return SearchResultPage(items.distinctBy { it.id }, continuation)
+        return SearchResultPage(items.distinctBy { it.id }, continuation?.let { SearchContinuation(it, authenticated = false) })
     }
 
     /** Parses the videos tab of a regular YouTube channel; every video belongs to the channel itself. */
