@@ -1,5 +1,6 @@
 package com.metrolist.android.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -8,17 +9,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import com.metrolist.android.LocalMiniPlayerBottomInset
+import com.metrolist.android.deviceconnect.AndroidDeviceConnect
 import com.metrolist.android.playback.LocalPlayerConnection
 import com.metrolist.android.ui.menu.SongMenu
 import com.metrolist.android.viewmodels.HistoryError
 import com.metrolist.android.viewmodels.HistoryViewModel
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.generated.resources.Res
-import com.metrolist.shared.generated.resources.delete
 import com.metrolist.shared.generated.resources.delete_failed
-import com.metrolist.shared.generated.resources.edit
+import com.metrolist.shared.generated.resources.device_connect_unshareable_queue
+import com.metrolist.shared.generated.resources.edit_history_entry
 import com.metrolist.shared.generated.resources.error_unknown
+import com.metrolist.shared.generated.resources.history
+import com.metrolist.shared.generated.resources.remove_from_history
 import com.metrolist.shared.model.BuiltinPlaylist
 import com.metrolist.shared.model.HistoryEntryUi
 import com.metrolist.shared.model.toSongItem
@@ -26,6 +31,7 @@ import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.ui.components.PlayerMenuAction
 import com.metrolist.shared.ui.components.PopupContent
+import com.metrolist.shared.ui.components.isLikedAsState
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.menu.BuiltinPlaylistMenuButton
 import com.metrolist.shared.ui.screens.DeleteHistoryDialog
@@ -55,6 +61,9 @@ fun HistoryScreen(
     var deleteEntry by remember { mutableStateOf<HistoryEntryUi?>(null) }
     val entries = uiState.uiEntries
     val displayedEntries = uiState.uiDisplayedEntries
+    val historyTitle = stringResource(Res.string.history)
+    val context = LocalContext.current
+    val unshareableQueue = stringResource(Res.string.device_connect_unshareable_queue)
 
     HistoryContent(
         headerActions = { BuiltinPlaylistMenuButton(BuiltinPlaylist.HISTORY, koinInject<MusicDatabase>()) },
@@ -78,7 +87,30 @@ fun HistoryScreen(
         onQueryChange = viewModel::setQuery,
         onSortChange = viewModel::setSortMode,
         onRefresh = viewModel::retry,
-        onPlay = { playerConnection.playSong(it.toSongItem(), url = "") },
+        onPlay = { entry ->
+            val remote = AndroidDeviceConnect.manager.remote
+            val isLocal = entry.songId.startsWith("local_")
+            if (isLocal && remote.isActive) {
+                Toast.makeText(context, unshareableQueue, Toast.LENGTH_SHORT).show()
+                return@HistoryContent
+            }
+            val queueEntries =
+                if (!isLocal && remote.willStartRemotePlayback) {
+                    displayedEntries.filterNot { it.songId.startsWith("local_") }
+                } else {
+                    displayedEntries
+                }
+            val index = queueEntries.indexOfFirst { it.id == entry.id }
+            if (index >= 0) {
+                playerConnection.playQueue(
+                    songs = queueEntries.map(HistoryEntryUi::toSongItem),
+                    startIndex = index,
+                    queueTitle = historyTitle,
+                    finite = true,
+                    shuffleModeEnabled = false,
+                )
+            }
+        },
         onSongMenu = { menuEntry = it },
         onToggleSelection = { viewModel.toggleSelection(it.toLong()) },
         onSelectAll = { viewModel.selectAll(it.mapTo(mutableSetOf(), String::toLong)) },
@@ -100,23 +132,20 @@ fun HistoryScreen(
         val song = entry.toSongItem()
         SongMenu(
             song = song,
-            isLiked = SongLikeState.isLiked(song.id),
+            isLiked = SongLikeState.isLikedAsState(song.id),
             onDismiss = { menuEntry = null },
             onStartRadio = { playerConnection.startRadio(song) },
             onPlayNext = { playerConnection.addToQueue(song, playNext = true) },
             onAddToQueue = { playerConnection.addToQueue(song) },
             onLike = { SongLikeState.toggleLike(song) },
             showEditAction = false,
-            leadingPrimaryActions =
+            entryActions =
                 listOf(
-                    PlayerMenuAction(MetrolistIcons.Outlined.Edit, stringResource(Res.string.edit)) {
+                    PlayerMenuAction(MetrolistIcons.Outlined.Edit, stringResource(Res.string.edit_history_entry)) {
                         menuEntry = null
                         editEntry = entry
                     },
-                ),
-            trailingPrimaryActions =
-                listOf(
-                    PlayerMenuAction(MetrolistIcons.Outlined.Delete, stringResource(Res.string.delete)) {
+                    PlayerMenuAction(MetrolistIcons.Outlined.Delete, stringResource(Res.string.remove_from_history)) {
                         menuEntry = null
                         deleteEntry = entry
                     },

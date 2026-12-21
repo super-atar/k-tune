@@ -64,9 +64,10 @@ object MetrolistPlatform {
             ApprovedArtistsRemote.refresh()
         }
         startupScope.launch {
-            runCatching {
-                KoinPlatform.getKoin().get<StreamResolver>().prewarm()
-            }
+            val _ =
+                runCatching {
+                    KoinPlatform.getKoin().get<StreamResolver>().prewarm()
+                }
         }
     }
 

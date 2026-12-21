@@ -4,11 +4,14 @@ import com.metrolist.innertubex.InnerTube
 import com.metrolist.shared.model.AlbumItem
 import com.metrolist.shared.model.AlbumPage
 import com.metrolist.shared.model.AlbumTiny
+import com.metrolist.shared.model.PlaylistItem
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.YTItem
 import kotlinx.coroutines.sync.Mutex
 
-internal class PlaylistContinuation {
+internal class PlaylistContinuation(
+    val visitorData: String? = null,
+) {
     val mutex = Mutex()
     var delta: PlaylistPage? = null
 }
@@ -26,6 +29,15 @@ data class PlaylistPage internal constructor(
 ) {
     val hasMore: Boolean get() = pending.isNotEmpty()
     val songs: List<SongItem> = sections.playlistSongs()
+
+    // Mix continuations keep generating songs and never end, so the loaded pages are the whole mix.
+    internal val isEndlessMix: Boolean
+        get() =
+            sections["header"]
+                ?.filterIsInstance<PlaylistItem>()
+                ?.firstOrNull()
+                ?.id
+                ?.isMixPlaylistId() == true
 }
 
 internal fun PlaylistPage.withAlbumMetadata(): PlaylistPage {

@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.metrolist.shared.utils.isCrashReportingAvailable
 
 enum class SettingsPlatform {
     ANDROID,
@@ -61,9 +62,9 @@ enum class SettingsPageId {
     PLAYBACK_BENCHMARK,
     SUPPORTED_LINKS,
     DISCORD,
-    LAST_FM,
-    LISTEN_BRAINZ,
+    SCROBBLING,
     DEVICE_CONNECT,
+    REMOTE_API,
     LISTEN_TOGETHER,
     EQUALIZER,
 }
@@ -74,6 +75,7 @@ enum class SettingsChangeEffect {
     SENTRY,
     AUTO_DOWNLOAD_ON_LIKE,
     AUTO_DOWNLOAD_SAVED_COLLECTIONS,
+    AUTO_DOWNLOAD_PLAYLIST_ADDITIONS,
     RESTART,
     PLAYBACK_SPEED,
     PLAYBACK_PITCH,
@@ -113,12 +115,15 @@ data class SharedSettingsHost(
     val externalPages: Set<SettingsPageId> = emptySet(),
     val initialPage: SettingsPageId? = null,
     val singlePane: Boolean = false,
+    val supportsHyprlandMiniplayerPin: Boolean = false,
     val onPageChanged: (SettingsPageId?) -> Unit = {},
     val onOpenPage: (SettingsPageId) -> Unit = {},
     val onSettingChanged: (SettingsChangeEffect, Boolean?) -> Unit = { _, _ -> },
     val onFloatSettingChanged: (SettingsChangeEffect, Float) -> Unit = { _, _ -> },
     val hostChoices: Map<SettingsHostChoice, List<SettingsChoice>> = emptyMap(),
+    val hostChoiceLabels: Map<SettingsHostChoice, String> = emptyMap(),
     val onHostChoiceSelected: (SettingsHostChoice, String) -> Unit = { _, _ -> },
+    val onAppIconClick: (() -> Unit)? = null,
     val onSeedColorSelected: (Long) -> Unit = {},
     val lyricsPreview: @Composable (Modifier) -> Unit = { LyricsSettingsPreview(it) },
     val playbackSpeedEnabled: Boolean = true,
@@ -130,6 +135,7 @@ data class SharedSettingsHost(
     val fontPrimaryActions: List<SettingsHostAction> = emptyList(),
     val fontDownloadActions: List<SettingsHostAction> = emptyList(),
     val privacyDiagnosticActions: List<SettingsHostAction> = emptyList(),
+    val crashReportingAvailable: Boolean = isCrashReportingAvailable(),
     val onClearSearchHistory: (() -> Unit)? = null,
     val onSwitchYouTubeChannel: (() -> Unit)? = null,
     val customPageIcons: Map<SettingsPageId, @Composable (Color) -> Unit> = emptyMap(),
@@ -182,6 +188,7 @@ data class SettingsItemRegistration(
     val sliderPreview: (@Composable (Float) -> Unit)? = null,
     val textValue: String? = null,
     val textPlaceholder: String? = null,
+    val textError: ((String) -> String?)? = null,
     val secret: Boolean = false,
     val multiline: Boolean = false,
     val confirmationMessage: String? = null,
@@ -240,6 +247,13 @@ enum class SettingsTone {
     NEUTRAL,
 }
 
+@Composable
+fun buildSettingsGroups(content: @Composable SettingsPageRegistryBuilder.() -> Unit): List<SettingsGroupRegistration> {
+    val builder = SettingsPageRegistryBuilder()
+    builder.content()
+    return builder.build()
+}
+
 class SettingsPageRegistryBuilder internal constructor() {
     private val groups = mutableListOf<SettingsGroupRegistration>()
 
@@ -255,6 +269,10 @@ class SettingsPageRegistryBuilder internal constructor() {
         val builder = SettingsGroupRegistryBuilder(id, title, description, enabled, footer)
         builder.content()
         groups += builder.build()
+    }
+
+    fun groups(registrations: List<SettingsGroupRegistration>) {
+        groups.addAll(registrations)
     }
 
     internal fun build(): List<SettingsGroupRegistration> = groups.toList()
@@ -374,6 +392,7 @@ class SettingsGroupRegistryBuilder internal constructor(
         enabled: Boolean = true,
         secret: Boolean = false,
         multiline: Boolean = false,
+        textError: ((String) -> String?)? = null,
         onValueChange: (String) -> Unit,
     ) {
         items +=
@@ -385,6 +404,7 @@ class SettingsGroupRegistryBuilder internal constructor(
                 enabled = enabled,
                 textValue = value,
                 textPlaceholder = placeholder,
+                textError = textError,
                 secret = secret,
                 multiline = multiline,
                 onTextChanged = onValueChange,
@@ -416,6 +436,7 @@ class SettingsGroupRegistryBuilder internal constructor(
         title: String,
         description: String? = null,
         valueLabel: String? = null,
+        choices: List<SettingsChoice> = emptyList(),
         confirmationMessage: String? = null,
         enabled: Boolean = true,
         onClick: () -> Unit,
@@ -428,6 +449,7 @@ class SettingsGroupRegistryBuilder internal constructor(
                 control = SettingsControl.ACTION,
                 enabled = enabled,
                 valueLabel = valueLabel,
+                choices = choices,
                 confirmationMessage = confirmationMessage,
                 onClick = onClick,
             )
@@ -469,13 +491,14 @@ internal class SettingsUiRegistryBuilder {
         subtitle: String? = null,
         icon: ImageVector,
         tone: SettingsTone,
+        searchTerms: List<String> = emptyList(),
         content: @Composable SettingsPageRegistryBuilder.() -> Unit,
     ) {
         val builder = SettingsPageRegistryBuilder()
         builder.content()
         val groups = builder.build()
         val orderedGroups = remember(id, groups) { groups.prioritized(id) }
-        pages += SettingsPageRegistration(id, title, subtitle, icon, tone, orderedGroups)
+        pages += SettingsPageRegistration(id, title, subtitle, icon, tone, orderedGroups, searchTerms = searchTerms)
     }
 
     fun customPage(

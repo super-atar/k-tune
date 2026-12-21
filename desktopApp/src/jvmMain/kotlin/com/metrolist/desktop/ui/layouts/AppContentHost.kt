@@ -68,10 +68,12 @@ import com.metrolist.shared.db.isHistoryPlaylistId
 import com.metrolist.shared.deviceconnect.DeviceConnectPairingHost
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.cancel
+import com.metrolist.shared.generated.resources.linux_audio_legacy_fallback
 import com.metrolist.shared.generated.resources.listen_together_guest_choice_message
 import com.metrolist.shared.generated.resources.listen_together_guest_choice_title
 import com.metrolist.shared.generated.resources.listen_together_guest_queue
 import com.metrolist.shared.generated.resources.listen_together_guest_solo
+import com.metrolist.shared.playback.ffmpeg.LinuxAudioOutput
 import com.metrolist.shared.ui.components.AlertDialog
 import com.metrolist.shared.ui.components.CollectionHeaderNavigation
 import com.metrolist.shared.ui.components.LoadingScreen
@@ -92,11 +94,13 @@ import com.metrolist.shared.ui.settings.ApprovedAudienceDialog
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun AppContentHost(
+    requestBackgroundFocus: () -> Unit,
     route: Screen,
     colorScheme: ColorScheme,
     libraryGridState: LazyGridState,
@@ -113,6 +117,12 @@ fun AppContentHost(
     }
     val navigator = LocalNavigator.current
     ApprovedAudienceDialog()
+    val usingLegacyAudio by LinuxAudioOutput.usingLegacyOutput.collectAsState()
+    LaunchedEffect(usingLegacyAudio) {
+        if (usingLegacyAudio && LinuxAudioOutput.claimFallbackNotice()) {
+            AppState.snackbarHostState.showSnackbar(getString(Res.string.linux_audio_legacy_fallback))
+        }
+    }
     HiddenHomeItemsSnackbar(AppState.snackbarHostState)
     UnavailableSongSnackbar(AppState.snackbarHostState)
     ContentUndoHintsSnackbar(AppState.snackbarHostState) { page ->
@@ -184,7 +194,8 @@ fun AppContentHost(
                     is Screen.Browse -> {
                         if (
                             BrowseState.selectedBrowseId == destination.browseId &&
-                            BrowseState.selectedBrowseParams == destination.params
+                            BrowseState.selectedBrowseParams == destination.params &&
+                            BrowseState.selectedArtistId == destination.artistId
                         ) {
                             BrowseScreen(colorScheme)
                         } else {
@@ -198,6 +209,7 @@ fun AppContentHost(
 
                     Screen.Search -> {
                         SearchResultsList(
+                            requestBackgroundFocus = requestBackgroundFocus,
                             colorScheme = colorScheme,
                             onBack = {
                                 SearchState.reset()
@@ -224,7 +236,7 @@ fun AppContentHost(
                                 when (destination) {
                                     Screen.Library -> {
                                         LibraryScreen(
-                                            LibraryContentState.librarySections,
+                                            LibraryContentState.libraryItems,
                                             colorScheme,
                                             libraryGridState,
                                             onScrollStateChange = onLibraryScrollStateChange,

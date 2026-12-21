@@ -3,6 +3,7 @@ package com.metrolist.android.ui.screens
 import android.content.Intent
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,10 +30,12 @@ import com.metrolist.shared.model.AlbumItem
 import com.metrolist.shared.model.ArtistItem
 import com.metrolist.shared.model.PlaylistItem
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.ui.components.PopupContent
+import com.metrolist.shared.ui.components.isLikedAsState
 import com.metrolist.shared.ui.screens.BrowseContent
 import com.metrolist.shared.utils.ShareUrls
 import kotlinx.coroutines.launch
@@ -46,6 +49,7 @@ fun BrowseScreen(
     params: String? = null,
     title: String? = null,
     startVideo: Boolean = false,
+    artistId: String? = null,
     onBackClick: () -> Unit = {},
     onNavigateToAlbum: (String) -> Unit = {},
     onNavigateToArtist: (String) -> Unit = {},
@@ -57,10 +61,16 @@ fun BrowseScreen(
     val shareSongText = stringResource(Res.string.share_song)
     val viewModel: BrowseViewModel =
         koinViewModel(
-            key = listOf(browseId, params).joinToString("|"),
-            parameters = { parametersOf(browseId, params, title) },
+            key = listOf(browseId, params, artistId).joinToString("|"),
+            parameters = { parametersOf(browseId, params, title, artistId) },
         )
-    val page = viewModel.page
+    val page = viewModel.shared.page
+    val blockedVersion by BlockedContent.version.collectAsState()
+    // Labels found while the page is open must still drop songs from feeds; artist pages keep them.
+    val visiblePage =
+        remember(page, blockedVersion, artistId) {
+            page.copy(sections = BlockedContent.filterSections(page.sections, BlockedContent.browseSnapshot(artistId)))
+        }
 
     var selectedMenuSong by remember { mutableStateOf<SongItem?>(null) }
     var selectedMenuAlbum by remember { mutableStateOf<AlbumItem?>(null) }
@@ -70,20 +80,20 @@ fun BrowseScreen(
     val currentSong = playerConnection?.currentSong?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(null) }
     val isPlaying = playerConnection?.isPlaying?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val pageTitle = page.title ?: title
-    val songs = page.sections.flatMap { it.items }.filterIsInstance<SongItem>()
+    val pageTitle = visiblePage.title ?: title
+    val songs = visiblePage.sections.flatMap { it.items }.filterIsInstance<SongItem>()
     // Song-only pages get the same Play and Shuffle row as expanded Home shelves.
-    val showSongActions = songs.isNotEmpty() && page.sections.all { section -> section.items.all { it is SongItem } }
+    val showSongActions = songs.isNotEmpty() && visiblePage.sections.all { section -> section.items.all { it is SongItem } }
 
     BrowseContent(
-        page = page,
-        hasMore = viewModel.hasMore,
+        page = visiblePage,
+        hasMore = viewModel.shared.hasMore,
         browseId = browseId,
         title = pageTitle,
-        isLoading = viewModel.isLoading,
-        isLoadingMore = viewModel.isLoadingMore,
-        error = stringResource(Res.string.error).takeIf { viewModel.loadFailed },
-        onRetry = viewModel::load,
+        isLoading = viewModel.shared.isLoading,
+        isLoadingMore = viewModel.shared.isLoadingMore,
+        error = stringResource(Res.string.error).takeIf { viewModel.shared.loadFailed },
+        onRetry = viewModel.shared::load,
         onBackClick = onBackClick,
         onItemClick = { item, songs ->
             handleItemClick(
@@ -105,9 +115,9 @@ fun BrowseScreen(
             if (it is ArtistItem) selectedMenuArtist = it
             if (it is PlaylistItem) selectedMenuPlaylist = it
         },
-        loadMoreError = stringResource(Res.string.error).takeIf { viewModel.loadMoreFailed },
-        onLoadMore = viewModel::loadMore,
-        onLoadMoreRetry = viewModel::loadMore,
+        loadMoreError = stringResource(Res.string.error).takeIf { viewModel.shared.loadMoreFailed },
+        onLoadMore = viewModel.shared::loadMore,
+        onLoadMoreRetry = viewModel.shared::loadMore,
         contentPadding = PaddingValues(bottom = LocalMiniPlayerBottomInset.current),
         currentSongId = remember(currentSong) { derivedStateOf { currentSong.value?.id } },
         isPlaying = isPlaying,
@@ -198,7 +208,7 @@ fun BrowseScreen(
     PopupContent(selectedMenuSong) { song ->
         SongMenu(
             song = song,
-            isLiked = SongLikeState.isLiked(song.id),
+            isLiked = SongLikeState.isLikedAsState(song.id),
             onDismiss = { selectedMenuSong = null },
             onStartRadio = playerConnection?.let { connection -> { connection.startRadio(song) } },
             onPlayNext = { playerConnection?.addToQueue(song, playNext = true) },

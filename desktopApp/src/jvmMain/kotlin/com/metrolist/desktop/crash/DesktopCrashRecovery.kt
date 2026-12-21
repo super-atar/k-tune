@@ -61,29 +61,54 @@ object DesktopCrashRecovery {
 
     private val shareScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    fun install() {
+    @Volatile
+    private var handler: FatalCrashHandler? = null
+
+    /** True once a fatal crash is being handed off; the process halts when the prompt closes. */
+    val isHandlingCrash: Boolean get() = handler?.isHandling == true
+
+    fun install(onFailure: (Throwable) -> Unit) {
         val fallback =
             Thread.getDefaultUncaughtExceptionHandler() ?: Thread.UncaughtExceptionHandler { _, error ->
                 System.err.println(redactCrashReport(error.stackTraceToString()))
                 exitProcess(1)
             }
-        Thread.setDefaultUncaughtExceptionHandler(
-            FatalCrashHandler(fallback) { thread, error ->
-                val report =
-                    CrashReport.create(
-                        BuildConfig.APP_VERSION,
-                        "${System.getProperty(
-                            "os.name",
-                        )} ${System.getProperty("os.version")} ${System.getProperty("os.arch")} / ${thread.name}",
-                        error,
-                    )
+        // The prompt's modal loop keeps running Compose on the scene the first crash left mid-measure,
+        // so follow-up failures must not exit before the user picks Reload or Let it crash.
+        val whileHandling =
+            Thread.UncaughtExceptionHandler { _, error ->
+                System.err.println(redactCrashReport(error.stackTraceToString()))
+            }
+        val crashHandler =
+            FatalCrashHandler(fallback, whileHandling) { thread, error ->
+                onFailure(error)
+                val report = createReport(thread, error)
                 handoffDesktopCrash(report, store, { prompt(report.text) }, ::desktopRestartCommand) { command ->
                     ProcessBuilder(command).prepareDesktopRelaunch().inheritIO().start()
                 }
                 Runtime.getRuntime().halt(1)
-            },
-        )
+            }
+        handler = crashHandler
+        Thread.setDefaultUncaughtExceptionHandler(crashHandler)
     }
+
+    fun saveRecoveredFailure(error: Throwable) {
+        runCatching { store.save(createReport(Thread.currentThread(), error), markPending = false) }
+            .onFailure {
+                System.err.println(redactCrashReport(error.stackTraceToString()))
+                System.err.println("[CrashRecovery] Could not save recovered failure: ${it.javaClass.simpleName}")
+            }
+    }
+
+    private fun createReport(
+        thread: Thread,
+        error: Throwable,
+    ): CrashReport =
+        CrashReport.create(
+            BuildConfig.APP_VERSION,
+            "${System.getProperty("os.name")} ${System.getProperty("os.version")} ${System.getProperty("os.arch")} / ${thread.name}",
+            error,
+        )
 
     private fun label(resource: StringResource) = runBlocking { getString(resource) }
 
@@ -190,7 +215,10 @@ object DesktopCrashRecovery {
                                 update.isEnabled = false
                                 Thread({
                                     val installed =
-                                        release.inApp && runBlocking { DesktopUpdateManager.downloadAndLaunch(release.version).isSuccess }
+                                        release.inApp &&
+                                            runBlocking {
+                                                DesktopUpdateManager.downloadAndLaunch(release.tag, release.installerDigest).isSuccess
+                                            }
                                     if (installed) exitProcess(0)
                                     openUrl(release.url)
                                     EventQueue.invokeLater { update.isEnabled = true }
@@ -213,7 +241,7 @@ object DesktopCrashRecovery {
         if (WaylandScale.isNativeWaylandActive()) {
             // Swing is headless under native Wayland, so save through the file portal.
             shareScope.launch {
-                runCatching { saveDesktopFile(label(Res.string.crash_share_title), "metrolist-crash", "txt")?.writeText(report) }
+                val _ = runCatching { saveDesktopFile(label(Res.string.crash_share_title), "metrolist-crash", "txt")?.writeText(report) }
             }
             return
         }

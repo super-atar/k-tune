@@ -75,16 +75,19 @@ import com.metrolist.shared.ui.components.lyrics.LyricsShareDialog
 import com.metrolist.shared.ui.components.lyrics.LyricsView
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.utils.verticalScrollWithDrag
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun FullscreenContentLayout(
     currentTrack: SongItem?,
-    isPlaying: Boolean,
     availableHeight: Dp,
     isWide: Boolean,
     toggleWindowFullscreen: () -> Unit,
     closeExpandedPlayer: () -> Unit,
+    iconTint: Color,
+    closeButtonContainerColor: Color,
 ) {
     val lyricsFraction by animateFloatAsState(
         targetValue = if (UiState.showLyricsDrawer) 1f else 0f,
@@ -107,14 +110,17 @@ fun FullscreenContentLayout(
                 Row(
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    PlayerContentColumn(
-                        currentTrack = currentTrack,
-                        isPlaying = isPlaying,
-                        availableHeight = availableHeight,
-                        scale = scale,
+                    Box(
                         modifier = Modifier.weight(1f).fillMaxHeight().padding(end = 40.dp * scale * lyricsFraction),
-                        toggleWindowFullscreen = toggleWindowFullscreen,
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PlayerCoreContent(
+                            currentTrack = currentTrack,
+                            availableHeight = availableHeight,
+                            scale = scale,
+                            toggleWindowFullscreen = toggleWindowFullscreen,
+                        )
+                    }
 
                     if (lyricsFraction > 0.001f) {
                         Box(
@@ -158,12 +164,13 @@ fun FullscreenContentLayout(
                                 .align(Alignment.End)
                                 .padding(end = 24.dp)
                                 .size(48.dp),
+                        colors = IconButtonDefaults.iconButtonColors(containerColor = closeButtonContainerColor),
                         shapes = IconButtonDefaults.shapes(),
                     ) {
                         Icon(
                             imageVector = MetrolistIcons.Default.Close,
                             contentDescription = stringResource(Res.string.close_fullscreen_player),
-                            tint = Color.White.copy(alpha = 0.8f),
+                            tint = iconTint,
                             modifier = Modifier.size(24.dp),
                         )
                     }
@@ -172,7 +179,6 @@ fun FullscreenContentLayout(
 
                     PlayerCoreContent(
                         currentTrack = currentTrack,
-                        isPlaying = isPlaying,
                         availableHeight = (availableHeight - 144.dp).coerceAtLeast(0.dp),
                         scale = scale,
                         toggleWindowFullscreen = toggleWindowFullscreen,
@@ -262,7 +268,14 @@ internal fun DesktopLyricsContent(
     val currentSongId = PlayerState.currentTrack?.id
     val isMatchingTrack = currentSongId != null && currentSongId == LyricsState.currentLyricsSongId
     val lyricsRaw = if (isMatchingTrack) LyricsState.currentLyrics ?: "" else ""
-    val castState by PlayerState.castManager.state.collectAsState()
+    val castFlags =
+        remember {
+            PlayerState.castManager.state
+                .map { it.isConnected to it.isBuffering }
+                .distinctUntilChanged()
+        }
+    val castState = PlayerState.castManager.state.value
+    val castStatus by castFlags.collectAsState(castState.isConnected to castState.isBuffering)
     val lyricsDoc = remember(lyricsRaw) { LyricsUtils.parseMlxDocument(lyricsRaw) }
     val enrichedLyrics = if (isMatchingTrack) LyricsState.currentLyricsEntries else emptyList()
     val lyrics =
@@ -358,8 +371,8 @@ internal fun DesktopLyricsContent(
             onLyricsClosed = { SkiaCacheCleaner.schedulePurge() },
             textSizeMultiplier = textSizeMultiplier,
             songId = PlayerState.currentTrack?.id,
-            isCasting = castState.isConnected,
-            isBuffering = castState.isBuffering,
+            isCasting = castStatus.first,
+            isBuffering = castStatus.second,
             selectionState = selection,
             onShareSelection = { selectedText = it },
             textColor = textColor,

@@ -38,6 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
@@ -50,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,8 +65,6 @@ import com.metrolist.shared.generated.resources.artist
 import com.metrolist.shared.generated.resources.artists
 import com.metrolist.shared.generated.resources.back
 import com.metrolist.shared.generated.resources.cancel
-import com.metrolist.shared.generated.resources.collection_sort_newest
-import com.metrolist.shared.generated.resources.collection_sort_oldest
 import com.metrolist.shared.generated.resources.delete
 import com.metrolist.shared.generated.resources.delete_selected_count
 import com.metrolist.shared.generated.resources.edit
@@ -83,6 +83,7 @@ import com.metrolist.shared.generated.resources.history_no_search_results
 import com.metrolist.shared.generated.resources.history_refresh
 import com.metrolist.shared.generated.resources.history_remote_delete_unavailable
 import com.metrolist.shared.generated.resources.history_remove_item_message
+import com.metrolist.shared.generated.resources.history_sort_date_listened
 import com.metrolist.shared.generated.resources.history_sort_listening_time
 import com.metrolist.shared.generated.resources.last_week
 import com.metrolist.shared.generated.resources.menu
@@ -104,16 +105,19 @@ import com.metrolist.shared.model.groupHistory
 import com.metrolist.shared.model.historyEntryTimeText
 import com.metrolist.shared.model.toggleDisplayedHistorySelection
 import com.metrolist.shared.ui.components.AlertDialog
+import com.metrolist.shared.ui.components.CollapsingTopAppBar
 import com.metrolist.shared.ui.components.ContainedLoadingIndicator
 import com.metrolist.shared.ui.components.HistoryEntryGroupPosition
 import com.metrolist.shared.ui.components.HistoryEntryRow
 import com.metrolist.shared.ui.components.HistoryFilterBar
 import com.metrolist.shared.ui.components.HistoryFilterBarText
+import com.metrolist.shared.ui.components.LocalVisualWorkActive
 import com.metrolist.shared.ui.components.PopupContent
 import com.metrolist.shared.ui.components.PopupVisibility
 import com.metrolist.shared.ui.components.RefreshIndicator
+import com.metrolist.shared.ui.components.isAiLabeled
 import com.metrolist.shared.ui.icons.MetrolistIcons
-import com.metrolist.shared.ui.menu.SongSelectionMenuSheet
+import com.metrolist.shared.ui.menu.MediaMenuSheet
 import com.metrolist.shared.ui.menu.historySelectionMenuModel
 import com.metrolist.shared.ui.navigation.AdaptiveWidthBreakpoint
 import com.metrolist.shared.ui.navigation.NavigationBackHandler
@@ -125,6 +129,7 @@ import com.metrolist.shared.ui.utils.DragScrollableColumn
 import com.metrolist.shared.ui.utils.desktopArrowScroll
 import com.metrolist.shared.utils.isPullToRefreshSupported
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.TimeZone
@@ -176,6 +181,7 @@ fun HistoryContent(
     var isSelectMode by remember { mutableStateOf(false) }
     var bulkDeletionRequested by remember { mutableStateOf(false) }
     var nowMs by remember { mutableStateOf(currentTimeMillis()) }
+    val visibility = LocalVisualWorkActive.current
     val displayedIds = remember(displayedEntries) { displayedEntries.mapTo(mutableSetOf()) { it.id } }
     val showFullScreenState = entries.isEmpty() && query.isEmpty()
 
@@ -190,10 +196,14 @@ fun HistoryContent(
         }
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(30_000.milliseconds)
+    LaunchedEffect(visibility) {
+        visibility.collectLatest { shown ->
+            if (!shown) return@collectLatest
             nowMs = currentTimeMillis()
+            while (true) {
+                delay(30_000.milliseconds)
+                nowMs = currentTimeMillis()
+            }
         }
     }
 
@@ -208,7 +218,7 @@ fun HistoryContent(
     val day = Instant.fromEpochMilliseconds(nowMs).toLocalDateTime(timeZone).date
     val grouped =
         remember(displayedEntries, sortMode, day, timeZone, bucketLabels, formatMonth, LocalLocale.current) {
-            if (sortMode == HistorySortMode.NEWEST || sortMode == HistorySortMode.OLDEST) {
+            if (sortMode == HistorySortMode.DATE_LISTENED) {
                 groupHistory(displayedEntries, nowMs, bucketLabels, formatMonth, timeZone)
             } else {
                 linkedMapOf("" to displayedEntries)
@@ -221,7 +231,15 @@ fun HistoryContent(
         onSelectAll(emptySet())
     }
 
-    Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
+    val largeTopBar = !isSelectMode && onNavigateBack != null
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Column(
+        modifier
+            .fillMaxSize()
+            // Without a composed bar the behavior has no height limit and would swallow upward scrolls.
+            .then(if (largeTopBar) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier)
+            .windowInsetsPadding(if (largeTopBar) WindowInsets(0) else WindowInsets.statusBars),
+    ) {
         if (isSelectMode) {
             SelectionTopBar(
                 count = selectedIds.size,
@@ -236,28 +254,28 @@ fun HistoryContent(
                 moreEnabled = true,
             )
         } else if (onNavigateBack != null) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(
-                    onClick = onNavigateBack,
-                    modifier = Modifier.tvFocusHighlight(CircleShape),
-                    shapes = IconButtonDefaults.shapes(),
-                ) {
-                    Icon(
-                        MetrolistIcons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(Res.string.back),
-                    )
-                }
-                Text(
-                    stringResource(Res.string.history),
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                )
-                headerActions()
-            }
+            CollapsingTopAppBar(
+                title = stringResource(Res.string.history),
+                navigationIcon = {
+                    IconButton(
+                        onClick = onNavigateBack,
+                        modifier = Modifier.tvFocusHighlight(CircleShape),
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(
+                            MetrolistIcons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(Res.string.back),
+                        )
+                    }
+                },
+                actions = { headerActions() },
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ),
+                scrollBehavior = scrollBehavior,
+            )
         } else {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { headerActions() }
         }
@@ -315,8 +333,7 @@ fun HistoryContent(
                                                 HistorySortMode.entries.associateWith {
                                                     stringResource(
                                                         when (it) {
-                                                            HistorySortMode.NEWEST -> Res.string.collection_sort_newest
-                                                            HistorySortMode.OLDEST -> Res.string.collection_sort_oldest
+                                                            HistorySortMode.DATE_LISTENED -> Res.string.history_sort_date_listened
                                                             HistorySortMode.TITLE -> Res.string.title
                                                             HistorySortMode.ARTIST -> Res.string.artist
                                                             HistorySortMode.PLAY_TIME -> Res.string.history_sort_listening_time
@@ -392,6 +409,7 @@ fun HistoryContent(
                                         showInlineMenu = showInlineEntryMenu,
                                         editText = stringResource(Res.string.edit),
                                         deleteText = stringResource(Res.string.delete),
+                                        isAiLabeled = isAiLabeled(entry.songId),
                                     )
                                 }
                             }
@@ -445,7 +463,7 @@ fun HistoryContent(
 
         if (showSelectionMenu && isSelectMode) {
             val deleteLabel = stringResource(Res.string.delete_selected_count, selectedIds.size)
-            SongSelectionMenuSheet(
+            MediaMenuSheet(
                 model =
                     historySelectionMenuModel(
                         count = selectedIds.size,

@@ -135,6 +135,7 @@ internal fun MobileStatisticsScreen(
                         val count = album.playCount
                         StatisticsItem(
                             id = "album:$index",
+                            album = album,
                             isClickable = album.id != null,
                             title = album.name,
                             rankedTitle = "${index + 1}. ${album.name}",
@@ -163,7 +164,7 @@ internal fun MobileStatisticsScreen(
                 dateRange = null
             }
         },
-        onPlayAll = { shuffle ->
+        onPlayTracks = { shuffle ->
             playbackJob?.cancel()
             val ranking = topSongs
             playbackJob =

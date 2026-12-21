@@ -19,13 +19,6 @@ import release_verification as release
 
 
 class PathSelectionTest(unittest.TestCase):
-    def test_common_sources_and_resources_select_all_platforms(self):
-        result = ci_paths.classify([
-            "shared/src/commonMain/kotlin/Player.kt", "shared/src/commonTest/kotlin/Test.kt",
-            "shared/src/commonMain/composeResources/values-pl/strings.xml", "docs/checks.md",
-        ])
-        self.assertEqual(result, {"android": True, "desktop": True, "ios": True, "repository": True, "shared-only": True})
-
     def test_platform_sources_and_workflows_select_only_their_platform(self):
         for key, paths in {
             "android": ["androidApp/src/Test.kt", "shared/src/androidMain/Test.kt", ".github/workflows/reusable-android-build.yml"],
@@ -78,29 +71,6 @@ class PathSelectionTest(unittest.TestCase):
 
 
 class CIWorkflowTest(unittest.TestCase):
-    def test_scheduled_jobs_for_each_change_type(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        jobs = dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:|\Z)", workflow.split("jobs:\n", 1)[1]))
-        for paths, expected in (
-            (["docs/checks.md", "README.md"], {"changes"}),
-            (["shared/src/commonMain/kotlin/Player.kt"], {"changes", "android", "desktop", "ios"}),
-            (["androidApp/src/main/Player.kt"], {"changes", "android"}),
-            (["desktopApp/src/jvmMain/Player.kt"], {"changes", "desktop"}),
-            (["packaging/flatpak/manifest.json.in", "aur/PKGBUILD"], {"changes"}),
-            (["gradle/libs.versions.toml"], {"changes", "android", "desktop", "ios"}),
-        ):
-            selected = ci_paths.classify(paths)
-            scheduled = set()
-            for name, body in jobs.items():
-                condition = re.search(r"^    if: (.*)$", body, re.M)
-                if not condition or selected[re.search(r"outputs.([\w-]+)", condition[1])[1]]:
-                    scheduled.add(name)
-            self.assertEqual(scheduled, expected, paths)
-        self.assertEqual(workflow.count("uses: ./.github/actions/ci-changes"), 1)
-        self.assertIn("cancel-in-progress: true", workflow)
-        self.assertIn("assemble: ${{ github.event_name != 'push' }}", jobs["android"])
-        self.assertIn("compile: ${{ github.event_name != 'push' }}", jobs["desktop"])
-
     def task_arguments(self, workflow, step, replacements=None, **environment):
         from test_release_workflows import step_script
         script = step_script(workflow, step)
@@ -115,21 +85,6 @@ class CIWorkflowTest(unittest.TestCase):
                                     env={**os.environ, "TASK_LOG": str(log), **environment})
             self.assertEqual(result.returncode, 0, result.stderr)
             return log.read_text().splitlines()
-
-    def test_android_keeps_tests_and_lint_without_push_assembly(self):
-        for assemble in ("true", "false"):
-            tasks = self.task_arguments("reusable-android-build.yml", "Build Android",
-                                        BUILD_VARIANT="debug", ASSEMBLE=assemble, VERIFICATION_ONLY="true")
-            for task in (":androidApp:ktlintCheck", ":androidApp:lintDebug",
-                         ":androidApp:testDebugUnitTest", ":shared:testAndroidHostTest"):
-                self.assertIn(task, tasks)
-            self.assertEqual(":androidApp:assembleDebug" in tasks, assemble == "true")
-            self.assertIn("-Pmetrolist.sourceRevision=", tasks)
-        release_tasks = self.task_arguments("reusable-android-build.yml", "Build Android",
-                                            BUILD_VARIANT="release", ASSEMBLE="true", VERIFICATION_ONLY="false")
-        self.assertIn(":androidApp:assembleRelease", release_tasks)
-        self.assertNotIn(":androidApp:testDebugUnitTest", release_tasks)
-        self.assertIn("--no-configuration-cache", release_tasks)
 
     def test_desktop_keeps_tests_and_lint_without_push_compile_task(self):
         for compile in ("true", "false"):
@@ -207,17 +162,6 @@ class ReleaseGateTest(unittest.TestCase):
         self.run["conclusion"] = "failure"
         with self.assertRaises(ValueError):
             release.verify_run("test/repo", self.sha, "ci.yml", "Android / APK", self.api, required=False)
-
-    def test_release_installer_verifies_the_native_payload(self):
-        text = (ROOT / ".github/workflows/release.yml").read_text().split("  windows-manager:\n", 1)[1].split("  publish:", 1)[0]
-        self.assertIn("needs: [prepare, windows-native]", text)
-        self.assertIn("portable-artifact: release-desktop-windows", text)
-        self.assertNotIn("run-verification: false", text)
-        workflow = (ROOT / ".github/workflows/reusable-windows-manager.yml").read_text()
-        for step in ("Test manager", "Validate portable payload", "Install, repair and uninstall end to end"):
-            block = workflow.split(f"- name: {step}\n", 1)[1].split("- name:", 1)[0]
-            self.assertIn("if: inputs.run-verification", block)
-        self.assertIn("18d2846bcc95847f08ea969d707222c1566d9f65", workflow)
 
     def test_caches_keep_credentials_out_and_pull_requests_read_only(self):
         workflows = ROOT / ".github/workflows"

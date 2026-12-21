@@ -3,7 +3,9 @@ package com.metrolist.shared.api
 import com.metrolist.innertubex.models.response.BrowseResponse
 import com.metrolist.shared.api.YouTubeResponseParser.browseId
 import com.metrolist.shared.api.YouTubeResponseParser.descriptionRunsToTextWithUrls
+import com.metrolist.shared.api.YouTubeResponseParser.isMetadataSeparator
 import com.metrolist.shared.api.YouTubeResponseParser.parseItem
+import com.metrolist.shared.api.YouTubeResponseParser.tabSectionList
 import com.metrolist.shared.model.AlbumItem
 import com.metrolist.shared.model.ArtistTiny
 import kotlinx.serialization.json.JsonArray
@@ -62,13 +64,7 @@ internal object YouTubeAlbumParser {
         val header =
             response.contents
                 ?.twoColumnBrowseResultsRenderer
-                ?.let { it["tabs"]?.jsonArray?.getOrNull(0)?.jsonObject }
-                ?.get("tabRenderer")
-                ?.jsonObject
-                ?.get("content")
-                ?.jsonObject
-                ?.get("sectionListRenderer")
-                ?.jsonObject
+                ?.tabSectionList()
                 ?.get("contents")
                 ?.jsonArray
                 ?.getOrNull(0)
@@ -171,6 +167,7 @@ internal object YouTubeAlbumParser {
         }
 
         for ((id, name) in parsedArtists) {
+            if (name.trim().isMetadataSeparator()) continue
             var thumb: String? = null
             if (header != null) {
                 val runs =

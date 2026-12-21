@@ -7,6 +7,7 @@ import com.metrolist.shared.ui.settings.SettingsPageId
 import com.metrolist.shared.ui.statistics.StatisticsDateRange
 import com.metrolist.shared.ui.statistics.StatisticsPeriodMode
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import com.metrolist.shared.model.HomeSection as HomeSectionData
 
 @Serializable
@@ -36,6 +37,7 @@ sealed class Screen : NavKey {
     @Serializable
     data class SettingsPage(
         val page: SettingsPageId,
+        val launchId: Long = 0L,
     ) : Screen()
 
     @Serializable
@@ -67,6 +69,7 @@ sealed class Screen : NavKey {
     @Serializable
     data class Album(
         val id: String,
+        // Retained for restoring older saved routes; new navigation leaves the gallery empty.
         val gallery: List<AlbumSeed> = emptyList(),
         val artworkSource: String? = null,
     ) : Screen()
@@ -99,8 +102,12 @@ sealed class Screen : NavKey {
     data class HomeSection(
         val key: String,
         val title: String,
-        val section: HomeSectionData? = null,
-    ) : Screen()
+        // Android rebuilds the shelf from Home by key after process death.
+        @Transient val section: HomeSectionData? = null,
+    ) : Screen() {
+        // Navigation 3 also saves the route's string representation as its content key.
+        override fun toString(): String = "HomeSection(key=$key, title=$title)"
+    }
 
     @Serializable
     data class Browse(
@@ -108,6 +115,7 @@ sealed class Screen : NavKey {
         val params: String? = null,
         val title: String? = null,
         val startVideo: Boolean = false,
+        val artistId: String? = null,
     ) : Screen()
 
     @Serializable

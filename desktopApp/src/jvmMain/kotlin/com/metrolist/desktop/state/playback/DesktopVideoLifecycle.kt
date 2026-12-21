@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import com.metrolist.desktop.state.app.AppState
 import com.metrolist.desktop.state.app.UiState
 import com.metrolist.desktop.utils.NativeMemoryTrimmer
@@ -35,6 +36,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -335,7 +339,7 @@ internal class DesktopVideoLifecycle(
         if (originalAudioPlayback?.songId == song.id && player.currentPlaybackResource.value?.musicVideoId == resource.musicVideoId) {
             return true
         }
-        val original =
+        var original =
             originalAudioPlayback?.takeIf { it.songId == song.id }
                 ?: originalAudioResource(song.id, originalResource)?.let { OriginalAudioPlayback(song.id, it, mvPositionMap) }
                 ?: return false
@@ -352,6 +356,9 @@ internal class DesktopVideoLifecycle(
                     handoffPosition = { position -> counterpartPlaybackPosition(position, positionMap, switchToVideo = true) },
                     shouldCommit = { status().song?.id == song.id && (UiState.showVideoViewer || UiState.showVideoFullscreen) },
                     recoveryPlaybackInstanceId = playbackInstanceId,
+                    onOutgoingResource = { outgoing ->
+                        originalAudioResource(song.id, outgoing)?.let { original = original.copy(resource = it) }
+                    },
                 )
             }
         if (switched) {
@@ -459,9 +466,11 @@ internal class DesktopVideoLifecycle(
     private var pendingVideoUrl: String? = null
     private var videoRecoveryStartMs: Long? = null
     private var videoStallWatchdogJob: Job? = null
+
+    @Volatile
     private var lastVideoFrameMs = 0L
-    private var hasRenderedFirstFrame = false
-    private var videoRecoveryActive = false
+    private var hasRenderedFirstFrame by mutableStateOf(false)
+    private var videoRecoveryActive by mutableStateOf(false)
     private var videoRecoveryJob: Job? = null
     private var videoRecoveryAttempts = 0
     private val videoLoadMutex = Mutex()
@@ -658,41 +667,58 @@ internal class DesktopVideoLifecycle(
                 404, 410, 416 -> PlaybackFailureCategory.URL_EXPIRED
                 else -> PlaybackFailureCategory.UNKNOWN
             }
-        runCatching {
-            resolver.reportPlaybackFailure(
-                videoId = resource.videoId,
-                clientName = resource.clientName,
-                responseCode = statusCode,
-                profileId = resource.profileId,
-                hints = track.toContentHints(),
-                category = category,
-            )
-        }
+        val _ =
+            runCatching {
+                resolver.reportPlaybackFailure(
+                    videoId = resource.videoId,
+                    clientName = resource.videoClientName ?: resource.clientName,
+                    responseCode = statusCode,
+                    profileId = resource.videoProfileId ?: resource.profileId,
+                    hints = track.toContentHints(wantVideo = true),
+                    category = category,
+                )
+            }
     }
 
     private fun startVideoStallWatchdog() {
         videoStallWatchdogJob?.cancel()
         videoStallWatchdogJob =
             scope.launch {
-                while (videoStallWatchdogJob?.isActive == true) {
-                    delay(1000.milliseconds)
-                    if (!canPlayVideo) return@launch
-                    val timeout = if (hasRenderedFirstFrame) VIDEO_STALL_TIMEOUT_MS else VIDEO_STALL_TIMEOUT_MS * 2
-                    if (
-                        shouldRecoverStalledVideo(
-                            isVideoActive = isVideoActive,
-                            isAudioPlaying = player.isPlaying.value,
-                            isVideoResolving = isVideoResolving,
-                            recoveryActive = videoRecoveryActive,
-                            lastVideoFrameMs = lastVideoFrameMs,
-                            nowMs = System.currentTimeMillis(),
-                            timeoutMs = timeout,
-                        )
-                    ) {
-                        Logger.w("PlayerState", "Video stall watchdog triggered (no frame for ${timeout}ms)")
-                        recoverVideo(player.currentPlaybackPositionMs())
+                combine(
+                    player.isPlaying,
+                    snapshotFlow {
+                        if (canPlayVideo && isVideoActive && !isVideoResolving && !videoRecoveryActive) {
+                            if (hasRenderedFirstFrame) VIDEO_STALL_TIMEOUT_MS else VIDEO_STALL_TIMEOUT_MS * 2
+                        } else {
+                            null
+                        }
+                    },
+                ) { playing, timeout -> timeout.takeIf { playing } }
+                    .distinctUntilChanged()
+                    .collectLatest { timeout ->
+                        if (timeout == null) return@collectLatest
+                        // Resume and completed seeks get a fresh deadline after time spent paused or resolving.
+                        val framesExpectedSinceMs = System.currentTimeMillis()
+                        while (isActive) {
+                            val elapsed = System.currentTimeMillis() - maxOf(lastVideoFrameMs, framesExpectedSinceMs)
+                            delay((timeout - elapsed + 1L).coerceAtLeast(1L).milliseconds)
+                            if (
+                                shouldRecoverStalledVideo(
+                                    isVideoActive = canPlayVideo && isVideoActive,
+                                    isAudioPlaying = player.isPlaying.value,
+                                    isVideoResolving = isVideoResolving,
+                                    recoveryActive = videoRecoveryActive,
+                                    lastVideoFrameMs = maxOf(lastVideoFrameMs, framesExpectedSinceMs),
+                                    nowMs = System.currentTimeMillis(),
+                                    timeoutMs = timeout,
+                                )
+                            ) {
+                                Logger.w("PlayerState", "Video stall watchdog triggered (no frame for ${timeout}ms)")
+                                recoverVideo(player.currentPlaybackPositionMs())
+                                return@collectLatest
+                            }
+                        }
                     }
-                }
             }
     }
 
@@ -814,7 +840,7 @@ internal class DesktopVideoLifecycle(
                         return@launch
                     }
                     val videoUrl = resource.videoUrl
-                    val videoHeaders = resource.headers
+                    val videoHeaders = resource.videoHeaders ?: resource.headers
 
                     val hasPot = videoUrl?.let { it.contains("&pot=") || it.contains("?pot=") } ?: false
                     val urlHost = videoUrl?.let { runCatching { URI(it).host }.getOrNull() } ?: "null"
@@ -860,7 +886,7 @@ internal class DesktopVideoLifecycle(
                                     val freshResource = refreshVideoResource()
                                     if (freshResource != null) {
                                         val freshVideoUrl = freshResource.videoUrl
-                                        val freshHeaders = freshResource.headers
+                                        val freshHeaders = freshResource.videoHeaders ?: freshResource.headers
                                         if (freshResource.hasVideo) {
                                             loadedInner =
                                                 withContext(Dispatchers.IO) {

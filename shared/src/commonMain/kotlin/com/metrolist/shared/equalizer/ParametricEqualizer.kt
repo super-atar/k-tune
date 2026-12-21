@@ -23,6 +23,7 @@ const val MAX_AUDIO_BOOST_DB = 12.0
 class ParametricEqualizer(
     private val sampleRate: Int,
     private val channelCount: Int,
+    initialBufferFrames: Int = sampleRate / 10,
 ) {
     private var profile: EqualizerProfile? = null
 
@@ -48,7 +49,7 @@ class ParametricEqualizer(
     private val releaseDecay = exp(-1.0 / (sampleRate * LIMITER_RELEASE_SECONDS))
     var gainReductionDb = 0.0
         private set
-    private var processingBuffer = DoubleArray((sampleRate / 10 * channelCount).coerceAtLeast(1))
+    private var processingBuffer = DoubleArray((initialBufferFrames * channelCount).coerceAtLeast(1))
 
     fun update(profile: EqualizerProfile?): Boolean {
         if (profile !== this.profile) {
@@ -124,11 +125,20 @@ class ParametricEqualizer(
         return db
     }
 
+    /** PCM16 cannot overshoot full scale, but an existing limiter hold or release must finish. */
+    fun canBypassPcm16(outputGainDb: Double = 0.0): Boolean =
+        activeFilters.isEmpty() && preampGain == 1.0 && outputGainDb == 0.0 &&
+            peakEnvelope <= LIMITER_CEILING && sustainedOverloadRatio == 0.0
+
+    /** Unity float PCM can bypass DSP when the limiter is idle and every sample stays within full scale. */
+    fun canBypassUnityFloat(outputGainDb: Double = 0.0): Boolean = canBypassPcm16(outputGainDb) && peakHoldFrames == 0
+
     fun processPcm16(
         samples: ShortArray,
         count: Int = samples.size,
         outputGainDb: Double = 0.0,
     ) {
+        if (canBypassPcm16(outputGainDb)) return
         val outputGain = 10.0.pow(outputGainDb.coerceIn(MIN_AUDIO_PREAMP_DB, MAX_AUDIO_BOOST_DB) / 20.0)
         val identityConfig = activeFilters.isEmpty() && preampGain == 1.0 && outputGain == 1.0
         if (processingBuffer.size < count) processingBuffer = DoubleArray(count)
@@ -146,6 +156,19 @@ class ParametricEqualizer(
         count: Int = samples.size,
         outputGainDb: Double = 0.0,
     ) {
+        if (canBypassUnityFloat(outputGainDb)) {
+            var inRange = true
+            for (i in 0 until count) {
+                if (samples[i] !in -1f..1f) {
+                    inRange = false
+                    break
+                }
+            }
+            if (inRange) {
+                gainReductionDb = 0.0
+                return
+            }
+        }
         val outputGain = 10.0.pow(outputGainDb.coerceIn(MIN_AUDIO_PREAMP_DB, MAX_AUDIO_BOOST_DB) / 20.0)
         val identityConfig = activeFilters.isEmpty() && preampGain == 1.0 && outputGain == 1.0
         if (processingBuffer.size < count) processingBuffer = DoubleArray(count)
@@ -215,6 +238,7 @@ class ParametricEqualizer(
             val overloadTarget =
                 if (rawPeak > 1.0 || (!identityConfig && rawPeak > LIMITER_CEILING)) 1.0 else 0.0
             sustainedOverloadRatio += (overloadTarget - sustainedOverloadRatio) * sustainedOverloadAlpha
+            if (overloadTarget == 0.0 && sustainedOverloadRatio < LIMITER_STATE_EPSILON) sustainedOverloadRatio = 0.0
             val sustained = sustainedOverloadRatio >= SUSTAINED_OVERLOAD_RATIO
             val peak = if (sustained) rawPeak else saturatedPeak
             // Unity EQ absorbs isolated overshoot continuously. Only sustained overload or a release
@@ -264,6 +288,8 @@ class ParametricEqualizer(
             peakHoldFrames--
         } else {
             peakEnvelope = peak + (peakEnvelope - peak) * releaseDecay
+            // End the asymptotic release below PCM16 precision so unity processing can sleep.
+            if (abs(peakEnvelope - peak) < LIMITER_STATE_EPSILON) peakEnvelope = peak
         }
         // Hold the detected peak across waveform cycles instead of reshaping each sample.
         return if (peakEnvelope > LIMITER_CEILING) LIMITER_CEILING / peakEnvelope else 1.0
@@ -325,5 +351,6 @@ class ParametricEqualizer(
         const val SUSTAINED_OVERLOAD_RATIO = 0.1
         const val PEAK_HOLD_SECONDS = 0.03
         const val LIMITER_RELEASE_SECONDS = 0.10
+        const val LIMITER_STATE_EPSILON = 1e-9
     }
 }

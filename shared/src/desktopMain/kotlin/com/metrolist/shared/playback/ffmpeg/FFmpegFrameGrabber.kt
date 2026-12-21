@@ -52,9 +52,13 @@ class FFmpegFrameGrabber : FrameGrabber {
         @Volatile
         private var loadingException: Exception? = null
 
+        @Volatile
+        private var loaded = false
+
         @JvmStatic
         @Throws(Exception::class)
         fun tryLoad() {
+            if (loaded) return
             loadingException?.let { throw it }
             try {
                 Loader.load(org.bytedeco.ffmpeg.global.avutil::class.java)
@@ -66,6 +70,7 @@ class FFmpegFrameGrabber : FrameGrabber {
 
                 av_jni_set_java_vm(Loader.getJavaVM(), null)
                 avformat_network_init()
+                loaded = true
             } catch (t: Throwable) {
                 val ex = t as? Exception ?: Exception("Failed to load ${FFmpegFrameGrabber::class.java}", t)
                 loadingException = ex
@@ -591,6 +596,8 @@ class FFmpegFrameGrabber : FrameGrabber {
         set(value) {
             super.sampleRate = value
         }
+
+    private fun decodedSampleRate(): Int = audio_c?.takeUnless { it.isNull }?.sample_rate() ?: 0
 
     override fun getLengthInTime(): Long = (oc?.takeUnless { it.isNull }?.duration() ?: 0L) * 1000000L / AV_TIME_BASE
 
@@ -1266,10 +1273,11 @@ class FFmpegFrameGrabber : FrameGrabber {
                 planar_dst_ptr_u!!.setDirectAddress(uAddress, (uStride * chromaH).toLong())
                 planar_dst_ptr_v!!.setDirectAddress(vAddress, (vStride * chromaH).toLong())
 
-                if (planar_src_data == null) planar_src_data = PointerPointer<BytePointer>(4).retainReference()
-                if (planar_src_linesize == null) planar_src_linesize = IntPointer(4).retainReference()
-                if (planar_dst_data == null) planar_dst_data = PointerPointer<BytePointer>(4).retainReference()
-                if (planar_dst_linesize == null) planar_dst_linesize = IntPointer(4).retainReference()
+                // A Long size: IntPointer(4) with an Int picks the vararg constructor and holds one int, which put(3) overruns.
+                if (planar_src_data == null) planar_src_data = PointerPointer<BytePointer>(4L).retainReference()
+                if (planar_src_linesize == null) planar_src_linesize = IntPointer(4L).retainReference()
+                if (planar_dst_data == null) planar_dst_data = PointerPointer<BytePointer>(4L).retainReference()
+                if (planar_dst_linesize == null) planar_dst_linesize = IntPointer(4L).retainReference()
 
                 planar_src_data!!.put(0L, srcData0)
                 planar_src_data!!.put(1L, srcData1)
@@ -1495,7 +1503,37 @@ class FFmpegFrameGrabber : FrameGrabber {
         keyFrames: Boolean,
     ): Frame? = grabFrame(doAudio, doVideo, doProcessing, keyFrames, true)
 
+    /** Returns the samples the resampler still holds once the decoder has run dry, so a converted stream keeps its end. */
     @Synchronized
+    private fun flushResampledSamples(): Boolean {
+        val ctx = samples_convert_ctx ?: return false
+        val ptrsOut = samples_ptr_out ?: return false
+        val bufsOut = samples_buf_out ?: return false
+        val ptrOut = plane_ptr ?: return false
+        val planesOut = ptrsOut.size
+        if (planesOut > ptrOut.capacity()) return false
+        val bytesPerSample = av_get_bytes_per_sample(samples_format)
+        if (bytesPerSample <= 0) return false
+        val channelsPerPlane = if (planesOut > 1) 1 else samples_channels
+        val firstPlane = ptrsOut[0] ?: return false
+        val capacity = (firstPlane.capacity() / (bytesPerSample.toLong() * channelsPerPlane)).toInt()
+        val pending = swr_get_out_samples(ctx, 0)
+        if (pending <= 0 || capacity <= 0) return false
+        for (i in 0 until planesOut) ptrOut.put(i.toLong(), ptrsOut[i]?.position(0L))
+        val ret = swr_convert(ctx, ptrOut, minOf(pending, capacity), null as PointerPointer<*>?, 0)
+        if (ret <= 0) return false
+        val outLimit = ret * channelsPerPlane
+        for (i in 0 until planesOut) {
+            ptrsOut[i]?.position(0L)?.limit(outLimit.toLong())
+            bufsOut[i]?.position(0)?.limit(outLimit)
+        }
+        frame!!.sampleRate = sampleRate
+        frame!!.audioChannels = samples_channels
+        frame!!.samples = bufsOut
+        frame!!.opaque = null
+        return true
+    }
+
     fun grabFrame(
         doAudio: Boolean,
         doVideo: Boolean,
@@ -1631,7 +1669,10 @@ class FFmpegFrameGrabber : FrameGrabber {
                         if (ret == AVERROR_EAGAIN() || ret == AVERROR_EOF()) {
                             if (pkt!!.data() == null && pkt!!.size() == 0) {
                                 pkt!!.stream_index(-1)
-                                return null
+                                if (!doProcessing || !flushResampledSamples()) return null
+                                frame!!.timestamp = _timestamp
+                                frame!!.type = Frame.Type.AUDIO
+                                return frame
                             } else {
                                 readPacket = true
                                 break
@@ -1728,6 +1769,8 @@ class FFmpegFrameGrabber : FrameGrabber {
                     }
                     video_c?.let { avcodec_flush_buffers(it) }
                     audio_c?.let { avcodec_flush_buffers(it) }
+                    // Drop samples the resampler still holds from before the seek.
+                    samples_convert_ctx?.let { swr_init(it) }
                     pkt?.let {
                         if (it.stream_index() != -1) {
                             av_packet_unref(it)
@@ -1746,8 +1789,8 @@ class FFmpegFrameGrabber : FrameGrabber {
                 var frameDuration = 0.0
                 if (seekFrame.type == Frame.Type.VIDEO && frameRate > 0) {
                     frameDuration = AV_TIME_BASE / frameRate
-                } else if (seekFrame.samples != null && samples_frame != null && sampleRate > 0) {
-                    frameDuration = AV_TIME_BASE * samples_frame!!.nb_samples() / sampleRate.toDouble()
+                } else if (seekFrame.samples != null && samples_frame != null && decodedSampleRate() > 0) {
+                    frameDuration = AV_TIME_BASE * samples_frame!!.nb_samples() / decodedSampleRate().toDouble()
                 }
 
                 if (frameDuration > 0.0) {
@@ -1767,8 +1810,8 @@ class FFmpegFrameGrabber : FrameGrabber {
                     frameDuration = 0.0
                     if (seekFrame.type == Frame.Type.VIDEO && frameRate > 0) {
                         frameDuration = AV_TIME_BASE / frameRate
-                    } else if (seekFrame.samples != null && samples_frame != null && sampleRate > 0) {
-                        frameDuration = AV_TIME_BASE * samples_frame!!.nb_samples() / sampleRate.toDouble()
+                    } else if (seekFrame.samples != null && samples_frame != null && decodedSampleRate() > 0) {
+                        frameDuration = AV_TIME_BASE * samples_frame!!.nb_samples() / decodedSampleRate().toDouble()
                     }
 
                     var delta = 0.0
@@ -1790,6 +1833,8 @@ class FFmpegFrameGrabber : FrameGrabber {
                 }
                 video_c?.let { avcodec_flush_buffers(it) }
                 audio_c?.let { avcodec_flush_buffers(it) }
+                // Drop samples the resampler still holds from before the seek.
+                samples_convert_ctx?.let { swr_init(it) }
                 pkt?.let {
                     if (it.stream_index() != -1) {
                         av_packet_unref(it)

@@ -8,6 +8,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -55,7 +56,6 @@ import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -129,6 +129,7 @@ import com.metrolist.shared.generated.resources.back
 import com.metrolist.shared.generated.resources.block
 import com.metrolist.shared.generated.resources.cancel
 import com.metrolist.shared.generated.resources.clear
+import com.metrolist.shared.generated.resources.connect
 import com.metrolist.shared.generated.resources.copy_logs
 import com.metrolist.shared.generated.resources.edit
 import com.metrolist.shared.generated.resources.invalid_room_code
@@ -167,6 +168,9 @@ import com.metrolist.shared.generated.resources.listen_together_host_card_title
 import com.metrolist.shared.generated.resources.listen_together_how_it_works
 import com.metrolist.shared.generated.resources.listen_together_how_it_works_body
 import com.metrolist.shared.generated.resources.listen_together_how_it_works_bullets
+import com.metrolist.shared.generated.resources.listen_together_insecure_server_message
+import com.metrolist.shared.generated.resources.listen_together_insecure_server_title
+import com.metrolist.shared.generated.resources.listen_together_invalid_server_url
 import com.metrolist.shared.generated.resources.listen_together_invitation_leave_message
 import com.metrolist.shared.generated.resources.listen_together_join_tab
 import com.metrolist.shared.generated.resources.listen_together_leave
@@ -213,6 +217,7 @@ import com.metrolist.shared.generated.resources.listen_together_suggestion_waiti
 import com.metrolist.shared.generated.resources.listen_together_sync_volume
 import com.metrolist.shared.generated.resources.listen_together_sync_volume_desc
 import com.metrolist.shared.generated.resources.listen_together_track_load_failed
+import com.metrolist.shared.generated.resources.listen_together_transfer_host
 import com.metrolist.shared.generated.resources.listen_together_username_required
 import com.metrolist.shared.generated.resources.listen_together_users
 import com.metrolist.shared.generated.resources.listen_together_waiting_for_approval
@@ -253,9 +258,11 @@ import com.metrolist.shared.listentogether.network.RejectionReasons
 import com.metrolist.shared.listentogether.network.RoomState
 import com.metrolist.shared.listentogether.network.TrackInfo
 import com.metrolist.shared.listentogether.network.UserInfo
+import com.metrolist.shared.listentogether.network.isAllowedListenTogetherServerUrl
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.components.AlertDialog
 import com.metrolist.shared.ui.components.Dialog
+import com.metrolist.shared.ui.components.DropdownMenu
 import com.metrolist.shared.ui.components.PopupVisibility
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.AdaptivePanes
@@ -628,6 +635,7 @@ fun ListenTogetherServerScreen(
     val servers by manager.servers.collectAsState()
     val selectedServerUrl by manager.serverUrl.collectAsState()
     var showCustomServerDialog by remember { mutableStateOf(false) }
+    var pendingUnencryptedServer by remember { mutableStateOf<String?>(null) }
     var editingServer by remember { mutableStateOf<ListenTogetherServer?>(null) }
 
     SettingsSubScreen(
@@ -655,7 +663,13 @@ fun ListenTogetherServerScreen(
                         ServerRow(
                             server = server,
                             selected = server.url == selectedServerUrl,
-                            onClick = { manager.setServerUrl(server.url) },
+                            onClick = {
+                                if (server.url.startsWith("ws://", ignoreCase = true)) {
+                                    pendingUnencryptedServer = server.url
+                                } else {
+                                    manager.setServerUrl(server.url)
+                                }
+                            },
                             onEdit = if (server.isCustom) ({ editingServer = server }) else null,
                             onRemove =
                                 if (server.isCustom) {
@@ -676,10 +690,42 @@ fun ListenTogetherServerScreen(
             label = stringResource(Res.string.listen_together_server_url),
             value = "",
             confirmText = stringResource(Res.string.save),
+            isValid = ::isAllowedListenTogetherServerUrl,
+            errorMessage = stringResource(Res.string.listen_together_invalid_server_url),
             onDismiss = { showCustomServerDialog = false },
             onConfirm = {
-                manager.addCustomServer(it)
-                showCustomServerDialog = false
+                if (it.startsWith("ws://", ignoreCase = true)) {
+                    pendingUnencryptedServer = it
+                } else {
+                    manager.addCustomServer(it)
+                    showCustomServerDialog = false
+                }
+            },
+        )
+    }
+    pendingUnencryptedServer?.let { url ->
+        AlertDialog(
+            onDismissRequest = { pendingUnencryptedServer = null },
+            title = { Text(stringResource(Res.string.listen_together_insecure_server_title)) },
+            text = { Text(stringResource(Res.string.listen_together_insecure_server_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (showCustomServerDialog) {
+                            manager.addCustomServer(url)
+                        } else {
+                            manager.setServerUrl(url)
+                        }
+                        pendingUnencryptedServer = null
+                        showCustomServerDialog = false
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(stringResource(if (showCustomServerDialog) Res.string.save else Res.string.connect)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingUnencryptedServer = null }, shapes = ButtonDefaults.shapes()) {
+                    Text(stringResource(Res.string.cancel))
+                }
             },
         )
     }
@@ -1615,6 +1661,7 @@ private fun ListenTogetherRoomScreen(
                             hostId = roomState.hostId,
                             isHost = isHost,
                             currentUserId = manager.userId.collectAsState().value,
+                            onTransferHost = if (isHost && authenticated) manager::transferHost else null,
                             onKick = manager::kickUser,
                             onBlock = manager::blockUser,
                         )
@@ -1950,6 +1997,7 @@ private fun ConnectedUsersCard(
     hostId: String,
     isHost: Boolean,
     currentUserId: String?,
+    onTransferHost: ((String) -> Unit)?,
     onKick: (String) -> Unit,
     onBlock: (UserInfo) -> Unit,
 ) {
@@ -1975,6 +2023,7 @@ private fun ConnectedUsersCard(
                         isHost = user.userId == hostId,
                         showKick = isHost && !isSelf,
                         showBlock = !isSelf,
+                        onTransferHost = onTransferHost?.takeIf { !isSelf && user.isConnected },
                         onKick = { onKick(user.userId) },
                         onBlock = { onBlock(user) },
                     )
@@ -1990,6 +2039,7 @@ private fun ConnectedUserAvatar(
     isHost: Boolean,
     showKick: Boolean,
     showBlock: Boolean,
+    onTransferHost: ((String) -> Unit)?,
     onKick: () -> Unit,
     onBlock: () -> Unit,
 ) {
@@ -2005,7 +2055,11 @@ private fun ConnectedUserAvatar(
                 Modifier
                     .widthIn(min = 64.dp, max = 80.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .clickable(enabled = hasMenu) { menuExpanded = true },
+                    .combinedClickable(
+                        enabled = hasMenu,
+                        onLongClick = { menuExpanded = true },
+                        onClick = { menuExpanded = true },
+                    ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -2068,6 +2122,16 @@ private fun ConnectedUserAvatar(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             )
+            if (onTransferHost != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(Res.string.listen_together_transfer_host)) },
+                    leadingIcon = { HostCrownBadge() },
+                    onClick = {
+                        menuExpanded = false
+                        onTransferHost(user.userId)
+                    },
+                )
+            }
             if (showKick) {
                 DropdownMenuItem(
                     text = { Text(stringResource(Res.string.kick_user)) },
@@ -2353,11 +2417,12 @@ private fun ListenTogetherTextDialog(
     confirmText: String,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
+    isValid: (String) -> Boolean = String::isNotBlank,
+    errorMessage: String = stringResource(Res.string.required),
 ) {
     val text = remember(value) { TextFieldState(value) }
     var rejectedText by remember(value) { mutableStateOf<String?>(null) }
-    val requiredError = stringResource(Res.string.required)
-    val error = if (rejectedText != null) requiredError else null
+    val error = if (rejectedText != null) errorMessage else null
     LaunchedEffect(text) {
         snapshotFlow { text.text.toString() }.collect {
             if (text.text.toString() != rejectedText) rejectedText = null
@@ -2398,7 +2463,7 @@ private fun ListenTogetherTextDialog(
                     Button(
                         onClick = {
                             val submitted = text.text.toString()
-                            if (submitted.isBlank()) {
+                            if (!isValid(submitted.trim())) {
                                 rejectedText = submitted
                             } else {
                                 onConfirm(submitted.trim())

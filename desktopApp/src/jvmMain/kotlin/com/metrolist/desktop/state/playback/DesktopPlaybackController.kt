@@ -11,6 +11,9 @@ import com.metrolist.shared.ui.playback.PlaybackController
 import com.metrolist.shared.ui.playback.PlaybackListState
 import com.metrolist.shared.ui.playback.PlaybackUiState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -44,7 +47,10 @@ class DesktopPlaybackController(
             PlaybackUiState(currentSong = song, isPlaying = isPlaying, durationMs = duration, queue = queue)
         }
 
-    override val state: StateFlow<PlaybackUiState> =
+    val position: StateFlow<Long> = PlayerState.player.currentPosition
+    override val positionFlow: StateFlow<Long> = position
+
+    override val presentationState: StateFlow<PlaybackUiState> =
         combine(
             baseState,
             PlayerState.queue.currentIndex,
@@ -64,9 +70,25 @@ class DesktopPlaybackController(
             state.copy(isLoading = isLoading)
         }.combine(snapshotFlow { PlayerState.isReconnecting }) { state, reconnecting ->
             state.copy(isReconnecting = reconnecting)
-        }.combine(PlayerState.player.currentPosition) { state, position ->
-            state.copy(positionMs = position)
         }.stateIn(scope, SharingStarted.Eagerly, PlaybackUiState())
+
+    // Keep synchronous snapshots current without copying the full state on unobserved position samples.
+    @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
+    override val state: StateFlow<PlaybackUiState> =
+        object : StateFlow<PlaybackUiState> {
+            override val value: PlaybackUiState
+                get() = presentationState.value.copy(positionMs = position.value)
+
+            override val replayCache: List<PlaybackUiState>
+                get() = listOf(value)
+
+            override suspend fun collect(collector: FlowCollector<PlaybackUiState>): Nothing {
+                combine(presentationState, position) { state, position ->
+                    state.copy(positionMs = position)
+                }.distinctUntilChanged().collect(collector)
+                awaitCancellation()
+            }
+        }
 
     override val explicitPlaybackGeneration: Long
         get() = PlayerState.explicitPlaybackGeneration
@@ -144,9 +166,32 @@ class DesktopPlaybackController(
         )
     }
 
+    override fun playQueueAtGeneration(
+        expectedGeneration: Long,
+        songs: List<SongItem>,
+        shuffle: Boolean,
+    ) {
+        if (explicitPlaybackGeneration != expectedGeneration) return
+        val song = (if (shuffle) songs.randomOrNull() else songs.firstOrNull()) ?: return
+        PlayerState.playTrack(
+            song,
+            songs,
+            shuffleModeEnabled = shuffle,
+            startPlayingOverride = true,
+            advanceGeneration = false,
+            expectedReplacementGeneration = playbackReplacementGeneration,
+        )
+    }
+
     override fun currentPositionMs(): Long = PlayerState.currentMediaPositionMs()
 
     override fun togglePlayPause() = PlayerState.togglePlay()
+
+    override fun pausePlayback() = PlayerState.pause()
+
+    override fun resumePlayback() = PlayerState.play()
+
+    override val wantsPlayback: Boolean get() = PlayerState.wantsPlayback
 
     override fun seekTo(positionMs: Long) = PlayerState.seekToPosition(positionMs)
 
@@ -155,6 +200,17 @@ class DesktopPlaybackController(
     }
 
     override fun skipToPrevious() = PlayerState.skipPrevious()
+
+    override fun playQueueIndex(
+        index: Int,
+        backward: Boolean,
+    ) {
+        val entry =
+            PlayerState.queue.state.value.entries
+                .getOrNull(index) ?: return
+        if (entry.song != state.value.queue.getOrNull(index)) return
+        PlayerState.playQueueOccurrence(entry.key, requireActiveSession = backward)
+    }
 
     override fun setPlaybackSpeed(speed: Float) = PlayerState.setPlaybackSpeed(speed)
 

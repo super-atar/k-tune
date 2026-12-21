@@ -2,6 +2,7 @@ package com.metrolist.shared.api
 
 import com.metrolist.innertubex.models.response.BrowseResponse
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -33,6 +34,33 @@ class YouTubeMetadataParsingTest {
     }
 
     @Test
+    fun twoColumnBrowseKeepsFirstTabTracksAndSecondaryShelves() {
+        fun section(id: String) =
+            """{"contents":[{"musicPlaylistShelfRenderer":{"title":{"runs":[{"text":"$id"}]},"contents":[
+                {"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"$id"},
+                    "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song"}]}}}]}}
+            ]}}]}"""
+        val first = section("album-track")
+        val selected = section("selected-track")
+        val secondary = section("secondary-track")
+        val response =
+            Json.decodeFromString<BrowseResponse>(
+                """{"contents":{"twoColumnBrowseResultsRenderer":{
+                "tabs":[
+                    {"tabRenderer":{"content":{"sectionListRenderer":$first}}},
+                    {"tabRenderer":{"selected":true,"content":{"sectionListRenderer":$selected}}}
+                ],
+                "secondaryContents":{"sectionListRenderer":$secondary}
+            }}}""",
+            )
+        val parsed = YouTubeResponseParser.parseBrowseResponse(response)
+        assertEquals(listOf("album-track", "secondary-track"), parsed.sections.playlistSongs().map { it.id })
+        with(YouTubeResponseParser) {
+            assertEquals<JsonElement?>(Json.parseToJsonElement(selected), response.sectionListRenderer())
+        }
+    }
+
+    @Test
     fun continuationShelvesKeepTheirNavigationIds() {
         val response =
             Json.decodeFromString<BrowseResponse>(
@@ -44,6 +72,22 @@ class YouTubeMetadataParsingTest {
         val browseIds = mutableMapOf<String, Pair<String?, String?>>()
         YouTubeResponseParser.parseBrowseResponse(response, browseIds)
         assertEquals("browse-id" to "params", browseIds["Section"])
+    }
+
+    @Test
+    fun albumArtistCreditsSkipStandaloneAmpersands() {
+        val response =
+            Json.decodeFromString<BrowseResponse>(
+                """{"microformat":{"microformatDataRenderer":{"urlCanonical":"https://music.youtube.com/playlist?list=OLAK5uy_test"}},
+                "header":{"musicResponsiveHeaderRenderer":{"straplineTextOne":{"runs":[
+                    {"text":"Aly & Fila","navigationEndpoint":{"browseEndpoint":{"browseId":"UCfirst"}}},
+                    {"text":" "},{"text":"&"},{"text":" "},
+                    {"text":"Ferry Tayle","navigationEndpoint":{"browseEndpoint":{"browseId":"UCsecond"}}}
+                ]}}}}""",
+            )
+
+        val album = requireNotNull(YouTubeAlbumParser.parseAlbumHeader(response, "MPREtest")).item
+        assertEquals(listOf("UCfirst" to "Aly & Fila", "UCsecond" to "Ferry Tayle"), album.artists.map { it.id to it.name })
     }
 
     @Test

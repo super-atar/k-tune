@@ -23,6 +23,7 @@ import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.ThemePaletteStyle
 import com.metrolist.shared.ui.theme.orIfIllegible
 import com.metrolist.shared.ui.theme.resolveThemeSeedColor
+import com.metrolist.shared.ui.theme.shouldUseSystemDynamicColors
 import com.metrolist.shared.ui.theme.themeColorScheme
 import com.metrolist.shared.utils.artworkColors
 import kotlinx.coroutines.CancellationException
@@ -65,13 +66,20 @@ object CarLights {
     private val started = AtomicBoolean(false)
     private lateinit var appContext: Context
     private lateinit var scope: CoroutineScope
-    private var controllerInstance: CarLightsController? = null
+    private val controllerInstance =
+        lazy {
+            val settings = Settings.shared
+            CarLightsController(appContext) { address, name ->
+                settings.carLightsDeviceAddress = address
+                if (name.isNotEmpty()) settings.carLightsDeviceName = name
+            }
+        }
     private var trackerJob: Job? = null
 
     private val palette = MutableStateFlow<CarLightPalette?>(null)
 
     val controller: CarLightsController
-        get() = checkNotNull(controllerInstance) { "CarLights.start() has not been called" }
+        get() = controllerInstance.value
 
     @OptIn(FlowPreview::class)
     fun start(
@@ -84,14 +92,8 @@ object CarLights {
         appContext = context.applicationContext
         scope = applicationScope
         val settings = Settings.shared
-        val instance =
-            CarLightsController(appContext) { address, name ->
-                settings.carLightsDeviceAddress = address
-                if (name.isNotEmpty()) settings.carLightsDeviceName = name
-            }
-        controllerInstance = instance
 
-        scope.launch(Dispatchers.Main.immediate) {
+        scope.launch(Dispatchers.Default) {
             launch {
                 snapshotFlow {
                     Config(
@@ -102,8 +104,11 @@ object CarLights {
                     )
                 }.distinctUntilChanged()
                     .collect { config ->
-                        instance.configure(config.enabled, config.autoConnect, config.address, config.name)
-                        if (config.enabled) startTracker(playerConnection, imageLoader) else stopTracker()
+                        withContext(Dispatchers.Main.immediate) {
+                            if (!config.enabled && !controllerInstance.isInitialized()) return@withContext
+                            controller.configure(config.enabled, config.autoConnect, config.address, config.name)
+                            if (config.enabled) startTracker(playerConnection, imageLoader) else stopTracker()
+                        }
                     }
             }
             launch {
@@ -118,7 +123,7 @@ object CarLights {
                     zoneColors(palette, central, doors, rear, boost)
                 }.debounce(COLOR_DEBOUNCE_MS)
                     .distinctUntilChanged()
-                    .collect { zones -> if (zones != null) instance.setZoneColors(zones) }
+                    .collect { zones -> if (zones != null) controller.setZoneColors(zones) }
             }
         }
     }
@@ -289,7 +294,7 @@ object CarLights {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && inputs.materialYou && seed == null) {
             val wallpaperSeed = Color(appContext.getColor(android.R.color.system_accent1_500))
             val generated = { themeColorScheme(wallpaperSeed, inputs.dark, inputs.paletteStyle, contrast.toDouble()) }
-            return if (inputs.paletteStyle == ThemePaletteStyle.TONAL_SPOT) {
+            return if (shouldUseSystemDynamicColors(inputs.paletteStyle, wallpaperSeed)) {
                 systemDynamicColorScheme(appContext, inputs.dark).orIfIllegible(inputs.dark) { generated() }
             } else {
                 generated()
@@ -302,7 +307,13 @@ object CarLights {
                 selectedThemeColor = inputs.selectedThemeColor,
                 artworkSeedColor = seed,
             )
-        return themeColorScheme(themeColor, inputs.dark, inputs.paletteStyle, contrast.toDouble())
+        return themeColorScheme(
+            themeColor,
+            inputs.dark,
+            inputs.paletteStyle,
+            contrast.toDouble(),
+            seedFromArtwork = inputs.materialYou && seed != null,
+        )
     }
 
     private fun Color.rgb(): Int = toArgb() and 0xFFFFFF

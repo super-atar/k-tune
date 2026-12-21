@@ -3,6 +3,10 @@
 package com.metrolist.shared.discord
 
 import androidx.compose.runtime.snapshotFlow
+import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.app_name
+import com.metrolist.shared.generated.resources.discord_browsing
+import com.metrolist.shared.generated.resources.discord_paused_track
 import com.metrolist.shared.network.hasHttpTransportFailureInCauseChain
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.utils.Logger
@@ -17,7 +21,9 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
@@ -25,8 +31,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
+import org.jetbrains.compose.resources.getString
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 @Serializable
 data class DiscordUser(
@@ -72,7 +82,13 @@ object DiscordRpcManager {
     @Volatile private var pendingActivity: PendingActivity? = null
 
     @Volatile private var presenceGeneration = 0L
-    private val playbackActive = MutableStateFlow(false)
+    private val presenceActive = MutableStateFlow(false)
+    private val foreground = MutableStateFlow(false)
+
+    // Keep the pause time after expiry so refreshes cannot restore an expired track.
+    private val requestedActivity = MutableStateFlow<RequestedActivity?>(null)
+    private val activityRevision = MutableStateFlow(0L)
+    private var activityJob: Job? = null
 
     @Volatile private var gatewayRequested = false
     private var lifecycleJob: Job? = null
@@ -82,6 +98,8 @@ object DiscordRpcManager {
     private var profileJob: Job? = null
 
     @Volatile private var refreshRetryJob: Job? = null
+
+    @Volatile private var refreshReconnectJob: Job? = null
     private val refreshBackoff = DiscordReconnectBackoff()
 
     private val _accessTokenFlow = MutableStateFlow<String?>(null)
@@ -119,6 +137,11 @@ object DiscordRpcManager {
         val activity: ActivityPayload?,
     )
 
+    private data class RequestedActivity(
+        val playback: PendingActivity,
+        val pausedSince: TimeMark?,
+    )
+
     private val _settingsRevision = MutableStateFlow(0L)
     val settingsRevision = _settingsRevision.asStateFlow()
 
@@ -153,6 +176,7 @@ object DiscordRpcManager {
         initialized = true
         _connectionStatus.value = Status.Disconnected
         startEventCollection()
+        observeActivity()
 
         val settings = Settings.shared
         val restoringGeneration = accountGeneration.current()
@@ -170,7 +194,10 @@ object DiscordRpcManager {
                                 refreshBackoff.reset()
                             }
                         },
-                    active = combine(playbackActive, snapshotFlow { discordSettingsVisible }) { playing, visible -> playing || visible },
+                    active =
+                        combine(presenceActive, discordSettingsVisible, foreground) { active, settingsVisible, foreground ->
+                            active || (settingsVisible && foreground)
+                        },
                     online = PlaybackNetworkStateStore.state.map { it.connected },
                 ).collect { allowed ->
                     gatewayRequested = allowed
@@ -188,6 +215,7 @@ object DiscordRpcManager {
             accessToken != null && PlaybackNetworkStateStore.current.connected
 
     private suspend fun suspendGateway() {
+        if (ready) PlaybackEventLog.info(PlaybackEventKind.SYNC, "Discord gateway suspended.")
         refreshRetryJob?.cancel()
         refreshRetryJob = null
         val finalFrame =
@@ -255,6 +283,7 @@ object DiscordRpcManager {
                 connectionAllowed()
         if (!current()) return
         _connectionStatus.value = Status.Authorizing
+        PlaybackEventLog.info(PlaybackEventKind.SYNC, "Discord gateway connecting.")
         presenceSender?.setReady(false)
         ready = false
         authorized = false
@@ -310,14 +339,116 @@ object DiscordRpcManager {
         isPlaying: Boolean = true,
         status: PresenceStatus = PresenceStatus.Online,
         force: Boolean = false,
+        isLoading: Boolean = false,
     ): Boolean {
         if (shuttingDown || !Settings.shared.enableDiscordIntegration) return false
-        if (!isPlaying) return clear()
+        requestedActivity.update { previous ->
+            RequestedActivity(
+                playback = PendingActivity(activity, songId, isPlaying, status),
+                pausedSince =
+                    if (isPlaying || isLoading) {
+                        null
+                    } else {
+                        previous?.pausedSince?.takeIf { previous.playback.songId == songId } ?: TimeSource.Monotonic.markNow()
+                    },
+            )
+        }
+        if (force) activityRevision.update { it + 1L }
+        return initialized
+    }
+
+    fun setForeground(active: Boolean) {
+        foreground.value = active
+    }
+
+    private fun observeActivity() {
+        activityJob =
+            scope.launch {
+                var publishedRevision = activityRevision.value
+                combine(
+                    requestedActivity,
+                    foreground,
+                    snapshotFlow { Settings.shared.enableDiscordIntegration },
+                ) { requested, foreground, enabled -> Triple(requested, foreground, enabled) }
+                    .combine(activityRevision) { state, revision -> state to revision }
+                    .collectLatest { (state, revision) ->
+                        val (requested, foreground, enabled) = state
+                        val expiresAt = requested?.pausedSince?.plus(10.seconds)
+                        val remaining = expiresAt?.let { -it.elapsedNow() }
+                        if (!enabled || (!foreground && requested == null) || remaining?.isPositive() == false) {
+                            clearPublishedActivity()
+                            return@collectLatest
+                        }
+                        val playback = requested?.playback
+                        val activity =
+                            if (playback == null) {
+                                DiscordActivity(
+                                    activityType = ActivityType.Playing.code,
+                                    name = getString(Res.string.app_name),
+                                    state = getString(Res.string.discord_browsing),
+                                    details = null,
+                                    startTimestamp = 0L,
+                                    endTimestamp = null,
+                                    largeImage = null,
+                                    largeText = null,
+                                    smallImage = null,
+                                    smallText = null,
+                                    button1Label = null,
+                                    button1Url = null,
+                                    button2Label = null,
+                                    button2Url = null,
+                                )
+                            } else if (remaining != null) {
+                                playback.activity.copy(
+                                    details =
+                                        getString(
+                                            Res.string.discord_paused_track,
+                                            playback.activity.details?.takeIf { it.isNotBlank() } ?: playback.activity.name.orEmpty(),
+                                        ),
+                                    startTimestamp = 0L,
+                                    endTimestamp = null,
+                                )
+                            } else {
+                                playback.activity
+                            }
+                        val force = revision != publishedRevision
+                        publishedRevision = revision
+                        publishActivity(
+                            activity,
+                            playback?.songId,
+                            playback?.isPlaying == true,
+                            playback?.status ?: PresenceStatus.Online,
+                            force,
+                            expiresAt,
+                        )
+                        if (expiresAt != null) {
+                            delay(-expiresAt.elapsedNow())
+                            clearPublishedActivity()
+                        }
+                    }
+            }
+    }
+
+    private fun publishActivity(
+        activity: DiscordActivity,
+        songId: String?,
+        isPlaying: Boolean,
+        status: PresenceStatus,
+        force: Boolean = false,
+        expiresAt: TimeMark? = null,
+    ): Boolean {
+        if (shuttingDown || !Settings.shared.enableDiscordIntegration) return false
         val samePending =
             pendingActivity?.let { it.songId == songId && it.status == status && sameDiscordActivity(it.activity, activity) } == true
-        pendingActivity = PendingActivity(activity, songId, isPlaying, status)
-        playbackActive.value = true
-        if (!ready) return false
+        val pending = PendingActivity(activity, songId, isPlaying, status)
+        pendingActivity = pending
+        presenceActive.value = true
+        if (!ready) {
+            if (!samePending && accessToken != null) {
+                PlaybackEventLog.info(PlaybackEventKind.SYNC, "Discord presence waiting for gateway.")
+            }
+            return false
+        }
 
         currentActivityHadImages = !activity.largeImage.isNullOrEmpty() || !activity.smallImage.isNullOrEmpty()
 
@@ -341,48 +472,52 @@ object DiscordRpcManager {
         val allCached = (largeImageUrl == null || largeCached != null) && (smallImageUrl == null || smallCached != null)
 
         if (allCached && (largeImageUrl != null || smallImageUrl != null)) {
-            return sendPresence(activity, status, activityUrl, largeCached, smallCached, buttons, force)
+            return sendPresence(pending, activityUrl, largeCached, smallCached, buttons, force, expiresAt)
         }
 
-        val queued = sendPresence(activity, status, activityUrl, largeCached, smallCached, buttons, force)
+        val queued = sendPresence(pending, activityUrl, largeCached, smallCached, buttons, force, expiresAt)
 
         if (!currentActivityHadImages || accessToken == null || (samePending && imageResolutionJob?.isActive == true)) return queued
 
         imageResolutionJob =
             scope.launch {
-                val client = httpClient ?: return@launch
-                val token = accessToken ?: return@launch
-                val resolved =
-                    DiscordExternalAssets.resolveAll(
-                        listOfNotNull(largeImageUrl, smallImageUrl),
-                        DISCORD_APP_ID,
-                        "Bearer $token",
-                        client,
-                    )
+                val imageUrls = listOfNotNull(largeImageUrl, smallImageUrl).filter { it.isNotBlank() }
+                var sentLarge = largeCached
+                var sentSmall = smallCached
+                while (true) {
+                    val client = httpClient ?: return@launch
+                    val token = accessToken ?: return@launch
+                    val resolved = DiscordExternalAssets.resolveAll(imageUrls, DISCORD_APP_ID, "Bearer $token", client)
 
-                val newLarge = largeImageUrl?.let { resolved[it] } ?: largeCached
-                val newSmall = smallImageUrl?.let { resolved[it] } ?: smallCached
-
-                if (newLarge != null || newSmall != null) {
+                    val newLarge = largeImageUrl?.let { resolved[it] } ?: sentLarge
+                    val newSmall = smallImageUrl?.let { resolved[it] } ?: sentSmall
                     val latest = pendingActivity ?: return@launch
                     if (latest.songId != songId || latest.status != status || !sameDiscordActivity(latest.activity, activity)) return@launch
-                    sendPresence(latest.activity, status, activityUrl, newLarge, newSmall, buttons)
+                    if (newLarge != sentLarge || newSmall != sentSmall) {
+                        sendPresence(latest, activityUrl, newLarge, newSmall, buttons, expiresAt = expiresAt)
+                        sentLarge = newLarge
+                        sentSmall = newSmall
+                    }
+                    if (imageUrls.all { it in resolved }) return@launch
+                    // Failed lookups back off inside the resolver; earlier wakeups return without a request.
+                    delay(30.seconds)
                 }
             }
         return queued
     }
 
     private fun sendPresence(
-        activity: DiscordActivity,
-        status: PresenceStatus,
+        pending: PendingActivity,
         url: String?,
         largeImage: String?,
         smallImage: String?,
         buttons: List<Pair<String, String>>,
         force: Boolean = false,
+        expiresAt: TimeMark? = null,
     ): Boolean {
         if (shuttingDown || pendingActivity == null) return false
         val sender = presenceSender ?: return false
+        val activity = pending.activity
         val payload =
             DiscordPresence.buildActivity(
                 name = activity.name ?: "",
@@ -408,10 +543,17 @@ object DiscordRpcManager {
         val generation = ++presenceGeneration
         val attempt = PresenceAttempt(generation, payload)
         pendingPresence = attempt
-        val json = DiscordPresence.buildPresenceUpdate(status, activities = listOf(payload))
+        val json = DiscordPresence.buildPresenceUpdate(pending.status, activities = listOf(payload))
         Logger.i(TAG, "presence attempt generation=$generation images=${largeImage != null || smallImage != null}")
         sender.submit(
             json,
+            kind =
+                when {
+                    expiresAt != null -> DiscordPresenceKind.PAUSED
+                    pending.isPlaying -> DiscordPresenceKind.PLAYING
+                    pending.songId == null -> DiscordPresenceKind.BROWSING
+                    else -> DiscordPresenceKind.LOADING
+                },
             onSuccess = success@{
                 if (pendingPresence != attempt || generation != presenceGeneration || pendingActivity == null) return@success
                 lastActivity = payload
@@ -426,6 +568,7 @@ object DiscordRpcManager {
                 needsPresenceResend = true
                 Logger.w(TAG, "presence failed generation=$generation")
             },
+            expiresAt = expiresAt,
         )
         return true
     }
@@ -442,8 +585,14 @@ object DiscordRpcManager {
 
     fun clear(): Boolean {
         if (shuttingDown) return false
+        requestedActivity.value = null
+        return initialized
+    }
+
+    private fun clearPublishedActivity(): Boolean {
+        if (shuttingDown) return false
         pendingActivity = null
-        playbackActive.value = false
+        presenceActive.value = false
         imageResolutionJob?.cancel()
         imageResolutionJob = null
         if (pendingPresence?.activity == null && pendingPresence != null) return true
@@ -458,6 +607,7 @@ object DiscordRpcManager {
         Logger.i(TAG, "presence clear attempt")
         sender.submit(
             json,
+            kind = DiscordPresenceKind.CLEAR,
             onSuccess = success@{
                 if (pendingPresence != attempt || generation != presenceGeneration || pendingActivity != null) return@success
                 currentSongId = null
@@ -488,10 +638,10 @@ object DiscordRpcManager {
         reconnect()
     }
 
-    private fun reconnect(rejectedToken: String? = null) {
-        if (!connectionAllowed()) return
+    private fun reconnect(rejectedToken: String? = null): Job? {
+        if (!connectionAllowed()) return null
         val generation = accountGeneration.current()
-        scope.launch {
+        return scope.launch {
             reconnectMutex.withLock {
                 if (!connectionAllowed() || !accountGeneration.isCurrent(generation)) return@withLock
                 val token = accessToken ?: return@withLock
@@ -547,13 +697,45 @@ object DiscordRpcManager {
     }
 
     fun refreshPresence(
-        activity: DiscordActivity,
+        activity: DiscordActivity? = null,
         songId: String? = null,
         isPlaying: Boolean = true,
+        isLoading: Boolean = false,
     ): RefreshResult {
-        if (!ready || shuttingDown || !Settings.shared.enableDiscordIntegration) return RefreshResult.NotReady
+        if (shuttingDown || !Settings.shared.enableDiscordIntegration) return RefreshResult.NotReady
         if (presenceSender == null) return RefreshResult.Error
-        return if (setActivity(activity, songId, isPlaying, force = true)) RefreshResult.Queued else RefreshResult.NotReady
+        if (!ready) {
+            // A dropped or rejected gateway may wait in backoff or stay closed; refresh starts a fresh session now.
+            if (!connectionAllowed()) return RefreshResult.NotReady
+            if (activity != null) setActivity(activity, songId, isPlaying, isLoading = isLoading)
+            // Repeated taps share one attempt, held until READY or failure, instead of tearing down the socket still identifying.
+            if (refreshReconnectJob?.isActive != true) {
+                refreshReconnectJob =
+                    reconnect()?.let { handshake ->
+                        scope.launch {
+                            handshake.join()
+                            withTimeoutOrNull(REFRESH_READY_TIMEOUT) { _connectionStatus.first { it != Status.Authorizing } }
+                        }
+                    }
+            }
+            return RefreshResult.Queued
+        }
+        if (activity == null) {
+            activityRevision.update { it + 1L }
+            return RefreshResult.Queued
+        }
+        return if (setActivity(
+                activity,
+                songId,
+                isPlaying,
+                force = true,
+                isLoading = isLoading,
+            )
+        ) {
+            RefreshResult.Queued
+        } else {
+            RefreshResult.NotReady
+        }
     }
 
     private suspend fun handleGatewayEvent(event: GatewayEvent) {
@@ -562,14 +744,22 @@ object DiscordRpcManager {
             is GatewayEvent.Ready, is GatewayEvent.Resumed -> {
                 gateway?.markReady()
                 if (event is GatewayEvent.Ready) {
-                    gateway?.sendAndAwait(DiscordPresence.buildPresenceUpdate(PresenceStatus.Online, activities = emptyList()))
+                    PlaybackEventLog.info(PlaybackEventKind.SYNC, "Discord gateway ready.")
+                    val sent = gateway?.sendAndAwait(DiscordPresence.buildPresenceUpdate(PresenceStatus.Online, activities = emptyList()))
+                    if (sent == true) {
+                        PlaybackEventLog.info(PlaybackEventKind.SYNC, "Discord initial presence clear submitted to WebSocket.")
+                    } else {
+                        PlaybackEventLog.warn(PlaybackEventKind.SYNC, "Discord initial presence clear failed.")
+                    }
+                } else {
+                    PlaybackEventLog.info(PlaybackEventKind.SYNC, "Discord gateway resumed.")
                 }
                 ready = true
                 authorized = true
                 _connectionStatus.value = Status.Connected
                 clearLastError()
                 needsPresenceResend = true
-                pendingActivity?.let { setActivity(it.activity, it.songId, it.isPlaying, it.status) }
+                activityRevision.update { it + 1L }
                 presenceSender?.setReady(true)
                 val token = accessToken ?: return
                 val generation = accountGeneration.current()
@@ -583,6 +773,7 @@ object DiscordRpcManager {
 
             is GatewayEvent.Disconnected -> {
                 Logger.w(TAG, "Gateway disconnected (code=${event.code})")
+                PlaybackEventLog.warn(PlaybackEventKind.SYNC, "Discord gateway disconnected (code=${event.code}).")
                 ready = false
                 presenceSender?.setReady(false)
                 needsPresenceResend = pendingActivity != null
@@ -615,6 +806,8 @@ object DiscordRpcManager {
                 val shouldClear = ready
                 shuttingDown = true
                 gatewayRequested = false
+                activityJob?.cancelAndJoin()
+                activityJob = null
                 lifecycleJob?.cancelAndJoin()
                 lifecycleJob = null
                 accountGeneration.next()
@@ -629,6 +822,7 @@ object DiscordRpcManager {
                 presenceSender = null
                 presenceGeneration++
                 pendingActivity = null
+                requestedActivity.value = null
                 imageResolutionJob?.cancel()
                 imageResolutionJob = null
                 try {
@@ -645,7 +839,7 @@ object DiscordRpcManager {
                     initialized = false
                     currentSongId = null
                     currentIsPlaying = false
-                    playbackActive.value = false
+                    presenceActive.value = false
                     pendingPresence = null
                     lastActivity = null
                     needsPresenceResend = false
@@ -667,7 +861,8 @@ object DiscordRpcManager {
 
     fun logout() {
         accountGeneration.next()
-        playbackActive.value = false
+        requestedActivity.value = null
+        presenceActive.value = false
         accessToken = null
         profileJob?.cancel()
         profileJob = null
@@ -732,3 +927,4 @@ private fun timestampsClose(
 ): Boolean = first == second || (first != null && second != null && kotlin.math.abs(first - second) < PRESENCE_TIMESTAMP_TOLERANCE_MS)
 
 private const val PRESENCE_TIMESTAMP_TOLERANCE_MS = 250L
+private val REFRESH_READY_TIMEOUT = 15.seconds

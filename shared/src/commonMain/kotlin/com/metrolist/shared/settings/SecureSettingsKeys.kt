@@ -1,8 +1,13 @@
 package com.metrolist.shared.settings
 
+import com.metrolist.shared.constants.DelegatedSessionDataSyncIdKey
+import com.metrolist.shared.constants.DelegatedSessionIdKey
 import com.metrolist.shared.constants.DiscordPendingAuthSessionKey
 import com.metrolist.shared.constants.LyricsOpenRouterOAuthKey
 import com.metrolist.shared.constants.LyricsOpenRouterOAuthSessionKey
+import com.metrolist.shared.constants.RemoteApiClientsKey
+import com.metrolist.shared.constants.SonosphereTokenKey
+import com.metrolist.shared.constants.TealAppPasswordKey
 
 internal val secureSettingsKeys =
     setOf(
@@ -10,9 +15,13 @@ internal val secureSettingsKeys =
         "innerTubeCookie",
         "visitorData",
         "dataSyncId",
+        DelegatedSessionIdKey,
+        DelegatedSessionDataSyncIdKey,
         "innerTubeAuthUser",
         "lastFmSession",
         "listenBrainzToken",
+        SonosphereTokenKey,
+        TealAppPasswordKey,
         "lyricsAiApiKey",
         "lyricsAiApiKeys",
         LyricsOpenRouterOAuthKey,
@@ -29,6 +38,7 @@ internal val secureSettingsKeys =
         "listenTogetherCustomServers",
         "listenTogetherServerMetadata",
         "deviceConnectPairedDevices",
+        RemoteApiClientsKey,
         "listenTogetherPairedRoomCode",
         "spotifySession",
         "approvedArtistsSourceToken",

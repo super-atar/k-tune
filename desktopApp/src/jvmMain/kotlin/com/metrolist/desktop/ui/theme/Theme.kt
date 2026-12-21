@@ -113,7 +113,9 @@ fun MetrolistTheme(
         seedColor = seedColor,
         darkTheme = isDark,
         pureBlack = pureBlack,
+        seedFromArtwork = UiState.seedFromArtwork,
         colorScheme = matugen?.let { if (isDark) it.dark else it.light },
+        playerDarkColorScheme = matugen?.dark,
     ) {
         MaterialExpressiveTheme(
             colorScheme = MaterialTheme.colorScheme,

@@ -7,24 +7,8 @@
 
 package com.metrolist.shared.ui.components
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.exponentialDecay
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,39 +18,38 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.InputTransformation
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndSelectAll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.ScrollField
+import androidx.compose.material3.ScrollFieldDefaults
+import androidx.compose.material3.ScrollFieldState
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
+import androidx.compose.material3.ToggleButtonShapes
+import androidx.compose.material3.rememberScrollFieldState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,68 +57,50 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.input.pointer.util.addPointerInputChange
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.cancel
 import com.metrolist.shared.generated.resources.close
-import com.metrolist.shared.generated.resources.collapse
-import com.metrolist.shared.generated.resources.expand
-import com.metrolist.shared.generated.resources.ok
 import com.metrolist.shared.generated.resources.reset
 import com.metrolist.shared.generated.resources.sleep_timer
-import com.metrolist.shared.generated.resources.sleep_timer_advanced_options
 import com.metrolist.shared.generated.resources.sleep_timer_cancel
 import com.metrolist.shared.generated.resources.sleep_timer_end_current_song
+import com.metrolist.shared.generated.resources.sleep_timer_end_of_playlist
 import com.metrolist.shared.generated.resources.sleep_timer_end_of_song
-import com.metrolist.shared.generated.resources.sleep_timer_fade_out
+import com.metrolist.shared.generated.resources.sleep_timer_fade
+import com.metrolist.shared.generated.resources.sleep_timer_fade_description
 import com.metrolist.shared.generated.resources.sleep_timer_fade_out_enabled
-import com.metrolist.shared.generated.resources.sleep_timer_finish_current_song
+import com.metrolist.shared.generated.resources.sleep_timer_finish_song
+import com.metrolist.shared.generated.resources.sleep_timer_finish_song_description
 import com.metrolist.shared.generated.resources.sleep_timer_hour
 import com.metrolist.shared.generated.resources.sleep_timer_minute
 import com.metrolist.shared.generated.resources.sleep_timer_remaining
 import com.metrolist.shared.generated.resources.sleep_timer_separator
-import com.metrolist.shared.generated.resources.sleep_timer_set_default
-import com.metrolist.shared.playback.SleepTimerDefaults
+import com.metrolist.shared.generated.resources.start
 import com.metrolist.shared.playback.SleepTimerState
-import com.metrolist.shared.playback.sleepTimerDurationMs
-import com.metrolist.shared.playback.sleepTimerFieldValue
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.playback.retainPlaybackKeyFocus
+import com.metrolist.shared.ui.theme.morphSafe
 import com.metrolist.shared.ui.tv.tvFocusHighlight
-import com.metrolist.shared.ui.utils.segmentedGroupShape
 import com.metrolist.shared.utils.formatDuration
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
-import kotlin.math.abs
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
+
+private enum class SleepTimerQuickStop { EndOfSong, EndOfPlaylist }
+
+private const val MILLIS_PER_MINUTE = 60_000L
 
 @Composable
 fun SleepTimerDialog(
@@ -143,215 +108,290 @@ fun SleepTimerDialog(
     onDismiss: () -> Unit,
     onStart: (durationMs: Long, fadeOut: Boolean, finishCurrentSong: Boolean) -> Unit,
     onStopAfterCurrentSong: (fadeOut: Boolean) -> Unit,
+    onStopAtEndOfPlaylist: (fadeOut: Boolean) -> Unit,
     onCancelTimer: () -> Unit,
     allowEndOfSong: Boolean = true,
 ) {
+    val popupSession = LocalPopupSession.current
+    var displayedState by remember { mutableStateOf(state) }
+    if (popupSession == null || popupSession.state.targetVisible) {
+        displayedState = state
+    }
     val defaults = remember { Settings.shared.sleepTimerDefaults }
-    val hours = rememberTextFieldState((defaults.durationMinutes / 60).toString().padStart(2, '0'))
-    val minutes = rememberTextFieldState((defaults.durationMinutes % 60).toString().padStart(2, '0'))
+    val scope = rememberCoroutineScope()
+    val hours = rememberScrollFieldState(itemCount = 24, index = defaults.durationMinutes / 60)
+    val minutes = rememberScrollFieldState(itemCount = 60, index = defaults.durationMinutes % 60)
+    val wheelMinutes = hours.selectedOption * 60 + minutes.selectedOption
+    var quickStopIndex by rememberSaveable { mutableIntStateOf(-1) }
+    val quickStop = SleepTimerQuickStop.entries.getOrNull(quickStopIndex).takeIf { allowEndOfSong }
     var finishCurrentSong by rememberSaveable { mutableStateOf(defaults.finishCurrentSong) }
     var fadeOut by rememberSaveable { mutableStateOf(defaults.fadeOut) }
-    var expanded by rememberSaveable { mutableStateOf(true) }
-    var resetSignal by remember { mutableIntStateOf(0) }
-    val durationMs = sleepTimerDurationMs(hours.text.toString(), minutes.text.toString())
+    val fadeOutSelected = fadeOut && state.isFadeOutAvailable
+    val canStart = quickStop != null || wheelMinutes > 0
+    val canReset = quickStop != null || wheelMinutes != defaults.durationMinutes
+
+    LaunchedEffect(hours, minutes) {
+        // Turning a wheel means the user wants a timer again, not the selected quick stop.
+        snapshotFlow { hours.selectedOption * 60 + minutes.selectedOption }.drop(1).collect { quickStopIndex = -1 }
+    }
 
     SleepTimerDialogWindow(onDismiss) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = AlertDialogDefaults.shape,
             color = AlertDialogDefaults.containerColor,
-            tonalElevation = AlertDialogDefaults.TonalElevation,
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Icon(MetrolistIcons.Outlined.Bedtime, contentDescription = null, tint = AlertDialogDefaults.iconContentColor)
-                Text(stringResource(Res.string.sleep_timer), style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    stringResource(Res.string.sleep_timer),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = AlertDialogDefaults.titleContentColor,
+                    textAlign = TextAlign.Center,
+                )
                 Column(
                     modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    if (state.isActive) {
-                        Text(
-                            if (state.stopAfterCurrentSong) {
-                                stringResource(Res.string.sleep_timer_end_current_song)
-                            } else {
-                                stringResource(Res.string.sleep_timer_remaining, formatSleepTimerRemaining(state.remainingMs))
-                            },
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                        if (state.finishCurrentSong) Text(stringResource(Res.string.sleep_timer_finish_current_song))
-                        if (state.fadeOut) Text(stringResource(Res.string.sleep_timer_fade_out_enabled))
+                    if (displayedState.isActive) {
+                        ActiveTimerSummary(displayedState, state.isFadeOutAvailable)
                     } else {
+                        val wheelAlpha by animateFloatAsState(
+                            if (quickStop == null) 1f else 0.38f,
+                            MaterialTheme.motionScheme.fastEffectsSpec(),
+                        )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = wheelAlpha },
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            DurationField(
-                                hours,
-                                stringResource(Res.string.sleep_timer_hour),
-                                23,
-                                Modifier.weight(1f),
-                                resetSignal = { resetSignal },
-                            )
+                            DurationField(hours, stringResource(Res.string.sleep_timer_hour), Modifier.weight(1f))
                             Text(
                                 stringResource(Res.string.sleep_timer_separator),
-                                modifier = Modifier.padding(top = 20.dp),
                                 style = MaterialTheme.typography.displayMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
-                            DurationField(
-                                minutes,
-                                stringResource(Res.string.sleep_timer_minute),
-                                59,
-                                Modifier.weight(1f),
-                                last = true,
-                                resetSignal = { resetSignal },
-                            )
+                            DurationField(minutes, stringResource(Res.string.sleep_timer_minute), Modifier.weight(1f))
                         }
                         if (allowEndOfSong) {
-                            FilledTonalButton(
-                                onClick = {
-                                    onStopAfterCurrentSong(fadeOut)
-                                    onDismiss()
-                                },
-                                modifier = Modifier.tvFocusHighlight(CircleShape),
-                                shapes = ButtonDefaults.shapes(),
-                            ) { Text(stringResource(Res.string.sleep_timer_end_of_song)) }
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Surface(
-                                shape = segmentedGroupShape(true, !expanded, false),
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            Row(
+                                modifier = Modifier.fillMaxWidth().selectableGroup(),
+                                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        stringResource(Res.string.sleep_timer_advanced_options),
-                                        Modifier.weight(1f),
-                                        style = MaterialTheme.typography.titleMedium,
-                                    )
-                                    val rotation by animateFloatAsState(
-                                        if (expanded) 180f else 0f,
-                                        MaterialTheme.motionScheme.fastSpatialSpec(),
-                                    )
-                                    FilledTonalIconButton(
-                                        onClick = { expanded = !expanded },
-                                        modifier = Modifier.tvFocusHighlight(CircleShape),
-                                        shapes = IconButtonDefaults.shapes(),
-                                    ) {
-                                        Icon(
-                                            MetrolistIcons.Outlined.KeyboardArrowDown,
-                                            stringResource(if (expanded) Res.string.collapse else Res.string.expand),
-                                            Modifier.rotate(rotation),
-                                        )
-                                    }
-                                }
-                            }
-                            AnimatedVisibility(
-                                visible = expanded,
-                                enter =
-                                    expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
-                                        fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-                                exit =
-                                    shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
-                                        fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    TimerCheckboxRow(
-                                        text = stringResource(Res.string.sleep_timer_finish_current_song),
-                                        checked = finishCurrentSong,
-                                        enabled = allowEndOfSong,
-                                        last = false,
-                                        onCheckedChange = { finishCurrentSong = it },
-                                    )
-                                    TimerCheckboxRow(
-                                        text = stringResource(Res.string.sleep_timer_fade_out),
-                                        checked = fadeOut,
-                                        last = true,
-                                        onCheckedChange = { fadeOut = it },
-                                    )
-                                }
+                                QuickStopButton(
+                                    icon = MetrolistIcons.Outlined.MusicNote,
+                                    text = stringResource(Res.string.sleep_timer_end_of_song),
+                                    checked = quickStop == SleepTimerQuickStop.EndOfSong,
+                                    shapes = ButtonGroupDefaults.connectedLeadingButtonShapes().morphSafe(),
+                                    onClick = { quickStopIndex = quickStop.toggled(SleepTimerQuickStop.EndOfSong) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                QuickStopButton(
+                                    icon = MetrolistIcons.AutoMirrored.Outlined.QueueMusic,
+                                    text = stringResource(Res.string.sleep_timer_end_of_playlist),
+                                    checked = quickStop == SleepTimerQuickStop.EndOfPlaylist,
+                                    shapes = ButtonGroupDefaults.connectedTrailingButtonShapes().morphSafe(),
+                                    onClick = { quickStopIndex = quickStop.toggled(SleepTimerQuickStop.EndOfPlaylist) },
+                                    modifier = Modifier.weight(1f),
+                                )
                             }
                         }
-                        Surface(
-                            onClick = {
-                                resetSignal++
-                                durationMs?.let {
-                                    Settings.shared.sleepTimerDefaults =
-                                        SleepTimerDefaults((it / 60_000L).toInt(), finishCurrentSong, fadeOut)
-                                }
-                            },
-                            enabled = durationMs != null,
-                            modifier = Modifier.fillMaxWidth().tvFocusHighlight(MaterialTheme.shapes.extraLarge),
-                            shape = MaterialTheme.shapes.extraLarge,
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ) {
-                            Text(
-                                stringResource(Res.string.sleep_timer_set_default),
-                                Modifier.padding(16.dp),
-                                style = MaterialTheme.typography.labelLarge,
+                        Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                            SleepTimerOption(
+                                index = 0,
+                                count = 2,
+                                title = stringResource(Res.string.sleep_timer_finish_song),
+                                description = stringResource(Res.string.sleep_timer_finish_song_description),
+                                checked = finishCurrentSong && allowEndOfSong,
+                                enabled = allowEndOfSong && quickStop == null,
+                                onCheckedChange = { finishCurrentSong = it },
+                            )
+                            SleepTimerOption(
+                                index = 1,
+                                count = 2,
+                                title = stringResource(Res.string.sleep_timer_fade),
+                                description = stringResource(Res.string.sleep_timer_fade_description),
+                                checked = fadeOutSelected,
+                                enabled = state.isFadeOutAvailable,
+                                onCheckedChange = { fadeOut = it },
                             )
                         }
                     }
                 }
+                // Long translations wrap Cancel and Start onto their own line instead of squeezing their labels.
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (!state.isActive) {
+                    if (!displayedState.isActive) {
                         OutlinedButton(
                             onClick = {
-                                resetSignal++
-                                val saved = Settings.shared.sleepTimerDefaults
-                                val savedHours = (saved.durationMinutes / 60).toString().padStart(2, '0')
-                                val savedMinutes = (saved.durationMinutes % 60).toString().padStart(2, '0')
-                                if (hours.text.toString() != savedHours) hours.setTextAndSelectAll(savedHours)
-                                if (minutes.text.toString() != savedMinutes) minutes.setTextAndSelectAll(savedMinutes)
-                                finishCurrentSong = saved.finishCurrentSong
-                                fadeOut = saved.fadeOut
+                                quickStopIndex = -1
+                                scope.launch { hours.animateScrollToOption(defaults.durationMinutes / 60) }
+                                scope.launch { minutes.animateScrollToOption(defaults.durationMinutes % 60) }
                             },
+                            enabled = canReset,
                             modifier = Modifier.tvFocusHighlight(CircleShape),
                             shapes = ButtonDefaults.shapes(),
-                        ) { Text(stringResource(Res.string.reset)) }
+                        ) {
+                            Text(stringResource(Res.string.reset), maxLines = 1, softWrap = false)
+                        }
                     }
-                    Spacer(Modifier.weight(1f))
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.tvFocusHighlight(CircleShape),
-                        shapes = ButtonDefaults.shapes(),
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     ) {
-                        Text(stringResource(if (state.isActive) Res.string.close else Res.string.cancel))
-                    }
-                    Button(
-                        onClick = {
-                            if (state.isActive) {
-                                onCancelTimer()
-                            } else {
-                                durationMs?.let {
-                                    onStart(
-                                        it,
-                                        fadeOut,
-                                        finishCurrentSong && allowEndOfSong,
-                                    )
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.tvFocusHighlight(CircleShape),
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Text(
+                                stringResource(if (displayedState.isActive) Res.string.close else Res.string.cancel),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                if (displayedState.isActive) {
+                                    onCancelTimer()
+                                } else {
+                                    when (quickStop) {
+                                        SleepTimerQuickStop.EndOfSong -> {
+                                            onStopAfterCurrentSong(fadeOutSelected)
+                                        }
+
+                                        SleepTimerQuickStop.EndOfPlaylist -> {
+                                            onStopAtEndOfPlaylist(fadeOutSelected)
+                                        }
+
+                                        null -> {
+                                            if (wheelMinutes > 0) {
+                                                onStart(
+                                                    wheelMinutes * MILLIS_PER_MINUTE,
+                                                    fadeOutSelected,
+                                                    finishCurrentSong && allowEndOfSong,
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-                            }
-                            onDismiss()
-                        },
-                        enabled = state.isActive || durationMs != null,
-                        modifier = Modifier.tvFocusHighlight(CircleShape),
-                        shapes = ButtonDefaults.shapes(),
-                    ) { Text(stringResource(if (state.isActive) Res.string.sleep_timer_cancel else Res.string.ok)) }
+                                onDismiss()
+                            },
+                            enabled = displayedState.isActive || canStart,
+                            modifier = Modifier.tvFocusHighlight(CircleShape),
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Text(
+                                stringResource(if (displayedState.isActive) Res.string.sleep_timer_cancel else Res.string.start),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+private fun SleepTimerQuickStop?.toggled(option: SleepTimerQuickStop): Int = if (this == option) -1 else option.ordinal
+
+@Composable
+private fun ActiveTimerSummary(
+    state: SleepTimerState,
+    isFadeOutAvailable: Boolean,
+) {
+    Text(
+        when {
+            state.stopAtEndOfPlaylist && !state.stopAfterCurrentSong -> {
+                stringResource(Res.string.sleep_timer_end_of_playlist)
+            }
+
+            state.stopAfterCurrentSong && !state.stopAtEndOfPlaylist -> {
+                stringResource(Res.string.sleep_timer_end_current_song)
+            }
+
+            else -> {
+                stringResource(Res.string.sleep_timer_remaining, formatSleepTimerRemaining(state.remainingMs))
+            }
+        },
+        style = MaterialTheme.typography.bodyLarge,
+        textAlign = TextAlign.Center,
+    )
+    if (state.finishCurrentSong) Text(stringResource(Res.string.sleep_timer_finish_song), textAlign = TextAlign.Center)
+    if (state.fadeOut && isFadeOutAvailable) Text(stringResource(Res.string.sleep_timer_fade_out_enabled), textAlign = TextAlign.Center)
+}
+
+@Composable
+private fun DurationField(
+    state: ScrollFieldState,
+    label: String,
+    modifier: Modifier,
+) {
+    val shape = ScrollFieldDefaults.shape
+    ScrollField(
+        state = state,
+        contentDescription = label,
+        // ScrollField is a VerticalPager without its own height; the dialog's scrolling column would give it infinite height.
+        modifier = modifier.height(ScrollFieldDefaults.ScrollFieldHeight).tvFocusHighlight(shape).retainPlaybackKeyFocus(),
+    )
+}
+
+@Composable
+private fun QuickStopButton(
+    icon: ImageVector,
+    text: String,
+    checked: Boolean,
+    shapes: ToggleButtonShapes,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FilledTonalToggleButton(
+        checked = checked,
+        onCheckedChange = { onClick() },
+        shapes = shapes,
+        modifier = modifier.tvFocusHighlight(shapes.shape),
+    ) {
+        Icon(
+            if (checked) MetrolistIcons.Filled.Check else icon,
+            contentDescription = null,
+            modifier = Modifier.size(ButtonDefaults.IconSize),
+        )
+        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun SleepTimerOption(
+    index: Int,
+    count: Int,
+    title: String,
+    description: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val shapes = ListItemDefaults.segmentedShapes(index, count)
+    SegmentedListItem(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        shapes = shapes,
+        modifier = Modifier.fillMaxWidth().tvFocusHighlight(shapes.shape),
+        enabled = enabled,
+        supportingContent = { Text(description) },
+        trailingContent = { Checkbox(checked = checked, onCheckedChange = null, enabled = enabled) },
+    ) {
+        Text(title)
     }
 }
 
@@ -370,7 +410,6 @@ private fun SleepTimerDialogWindow(
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
             val backProgress = rememberSheetBackProgress(LocalPopupSession.current?.state?.acceptsInput != false) { onDismiss() }
-            // Keep the window fixed while the options animate inside it.
             Box(
                 modifier =
                     Modifier
@@ -391,252 +430,4 @@ private fun SleepTimerDialogWindow(
     }
 }
 
-@Composable
-private fun DurationField(
-    input: TextFieldState,
-    label: String,
-    maximum: Int,
-    modifier: Modifier,
-    last: Boolean = false,
-    resetSignal: () -> Int = { 0 },
-) {
-    val focusManager = LocalFocusManager.current
-    val hapticFeedback = LocalHapticFeedback.current
-    val coroutineScope = rememberCoroutineScope()
-    val currentResetSignal = resetSignal()
-    var lastResetSignal by remember { mutableIntStateOf(currentResetSignal) }
-    val value = input.text.toString()
-    var isFocused by remember { mutableStateOf(false) }
-    var lastDirection by remember { mutableIntStateOf(1) }
-    var flingJob by remember { mutableStateOf<Job?>(null) }
-
-    SideEffect {
-        if (currentResetSignal != lastResetSignal) {
-            lastResetSignal = currentResetSignal
-            flingJob?.cancel()
-            flingJob = null
-        }
-    }
-
-    fun stepValue(steps: Int) {
-        if (steps == 0) return
-        lastDirection = if (steps > 0) 1 else -1
-        val current = input.text.toString()
-        val updated = stepDurationFieldValue(current, steps, maximum)
-        if (updated != current) {
-            input.setTextAndSelectAll(updated)
-            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        }
-    }
-
-    val isError = sleepTimerFieldValue(value)?.let { it > maximum } == true
-
-    Column(
-        modifier =
-            modifier
-                .pointerInput(maximum) {
-                    val stepPx = 20.dp.toPx()
-                    val velocityTracker = VelocityTracker()
-                    val decay = exponentialDecay<Float>(frictionMultiplier = 2.6f)
-                    var accumulatedDrag = 0f
-                    var lastDragMark: TimeMark? = null
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            flingJob?.cancel()
-                            focusManager.clearFocus()
-                            velocityTracker.resetTracking()
-                            accumulatedDrag = 0f
-                            lastDragMark = null
-                        },
-                        onDragCancel = {
-                            velocityTracker.resetTracking()
-                            accumulatedDrag = 0f
-                            lastDragMark = null
-                        },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            if (lastDragMark == null) {
-                                velocityTracker.addPosition(change.previousUptimeMillis, change.previousPosition)
-                            }
-                            velocityTracker.addPointerInputChange(change)
-                            lastDragMark = TimeSource.Monotonic.markNow()
-                            accumulatedDrag += dragAmount
-                            val steps = (-accumulatedDrag / stepPx).toInt()
-                            if (steps != 0) {
-                                accumulatedDrag += steps * stepPx
-                                stepValue(steps)
-                            }
-                        },
-                        onDragEnd = {
-                            val isRecentDrag = lastDragMark?.elapsedNow()?.inWholeMilliseconds?.let { it < 100L } == true
-                            val velocityY = if (isRecentDrag) velocityTracker.calculateVelocity().y else 0f
-                            velocityTracker.resetTracking()
-                            lastDragMark = null
-                            val startOffset = accumulatedDrag
-                            accumulatedDrag = 0f
-                            if (abs(velocityY) > stepPx * 3f) {
-                                val flingResetSignal = resetSignal()
-                                flingJob =
-                                    coroutineScope.launch {
-                                        var lastAnimValue = startOffset
-                                        var carry = startOffset
-                                        Animatable(startOffset).animateDecay(velocityY, decay) {
-                                            if (resetSignal() != flingResetSignal) {
-                                                flingJob?.cancel()
-                                                return@animateDecay
-                                            }
-                                            val delta = this.value - lastAnimValue
-                                            lastAnimValue = this.value
-                                            carry += delta
-                                            val steps = (-carry / stepPx).toInt()
-                                            if (steps != 0) {
-                                                carry += steps * stepPx
-                                                stepValue(steps)
-                                            }
-                                        }
-                                    }
-                            }
-                        },
-                    )
-                }.pointerInput(maximum) {
-                    var accumulatedScroll = 0f
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            if (event.type == PointerEventType.Scroll) {
-                                val scrollY = event.changes.fold(0f) { acc, change -> acc + change.scrollDelta.y }
-                                if (scrollY != 0f) {
-                                    event.changes.forEach { it.consume() }
-                                    flingJob?.cancel()
-                                    accumulatedScroll += scrollY
-                                    val steps = (-accumulatedScroll).toInt()
-                                    if (steps != 0) {
-                                        accumulatedScroll += steps
-                                        stepValue(steps)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }.padding(vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center,
-        ) {
-            OutlinedTextField(
-                state = input,
-                inputTransformation =
-                    InputTransformation {
-                        if (sleepTimerFieldValue(asCharSequence().toString()) == null) revertAllChanges()
-                    },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .retainPlaybackKeyFocus()
-                        .onFocusChanged {
-                            isFocused = it.isFocused
-                            if (it.isFocused) {
-                                flingJob?.cancel()
-                                input.edit { selection = TextRange(0, length) }
-                            }
-                        }.semantics { contentDescription = label },
-                textStyle = MaterialTheme.typography.displayMedium.copy(textAlign = TextAlign.Center),
-                lineLimits = TextFieldLineLimits.SingleLine,
-                isError = isError,
-                shape = MaterialTheme.shapes.small,
-                colors =
-                    OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        focusedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        unfocusedTextColor = Color.Transparent,
-                        errorTextColor = if (isFocused) MaterialTheme.colorScheme.error else Color.Transparent,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = Color.Transparent,
-                    ),
-                keyboardOptions =
-                    KeyboardOptions(
-                        keyboardType = KeyboardType.Number,
-                        imeAction = if (last) ImeAction.Done else ImeAction.Next,
-                    ),
-                onKeyboardAction = {
-                    if (last) focusManager.clearFocus() else focusManager.moveFocus(FocusDirection.Next)
-                },
-            )
-            if (!isFocused) {
-                AnimatedContent(
-                    targetState = value,
-                    modifier = Modifier.clipToBounds().clearAndSetSemantics {},
-                    transitionSpec = {
-                        val slideOffset: (Int) -> Int = { height ->
-                            if (lastDirection > 0) (height * 0.65f).toInt() else -(height * 0.65f).toInt()
-                        }
-                        (slideInVertically(tween(220, easing = FastOutSlowInEasing), slideOffset) + fadeIn(tween(180)))
-                            .togetherWith(
-                                slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { height -> -slideOffset(height) } +
-                                    fadeOut(tween(150)),
-                            )
-                    },
-                    label = "duration_digit_roll",
-                ) { displayValue ->
-                    Text(
-                        text = displayValue,
-                        style = MaterialTheme.typography.displayMedium.copy(textAlign = TextAlign.Center),
-                        color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-        }
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun TimerCheckboxRow(
-    text: String,
-    checked: Boolean,
-    last: Boolean,
-    enabled: Boolean = true,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    Surface(
-        shape = segmentedGroupShape(false, last, pressed),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .toggleable(
-                        value = checked,
-                        enabled = enabled,
-                        role = Role.Checkbox,
-                        interactionSource = interactionSource,
-                        indication = ripple(),
-                        onValueChange = onCheckedChange,
-                    ).padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
-            Text(text, style = MaterialTheme.typography.bodyLarge)
-        }
-    }
-}
-
 fun formatSleepTimerRemaining(remainingMs: Long?): String = remainingMs?.let { formatDuration(it, hideLeadingZeroUnits = true) } ?: "--:--"
-
-internal fun stepDurationFieldValue(
-    current: String,
-    steps: Int,
-    maximum: Int,
-): String {
-    val range = maximum + 1
-    val base = (current.toIntOrNull() ?: 0).coerceIn(0, maximum)
-    val next = ((base + steps) % range + range) % range
-    return next.toString().padStart(2, '0')
-}

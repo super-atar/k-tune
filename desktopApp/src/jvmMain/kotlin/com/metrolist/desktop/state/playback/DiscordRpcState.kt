@@ -23,7 +23,7 @@ import com.metrolist.shared.generated.resources.unknown_artist
 import com.metrolist.shared.model.ArtistSource
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.settings.Settings
-import com.metrolist.shared.settings.displayName
+import com.metrolist.shared.settings.displayNames
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -34,9 +34,6 @@ import java.util.LinkedHashMap
 import java.util.Locale
 
 object DiscordRpcState {
-    var discordRpcEnabled by mutableStateOf(Settings.shared.enableDiscordIntegration)
-    var discordRpcShowArtistIcon by mutableStateOf(Settings.shared.discordRpcShowArtistIcon)
-
     var cachedArtistIcon by mutableStateOf<String?>(null)
     val artistIconCache =
         object : LinkedHashMap<String, String>(16, 0.75f, true) {
@@ -51,7 +48,11 @@ object DiscordRpcState {
     ) {
         artistIconJob?.cancel()
         cachedArtistIcon = null
-        if (song == null || !discordRpcEnabled || !discordRpcShowArtistIcon || DiscordRpcManager.accessTokenFlow.value == null) return
+        if (song == null || !Settings.shared.enableDiscordIntegration || !Settings.shared.discordRpcShowArtistIcon ||
+            DiscordRpcManager.accessTokenFlow.value == null
+        ) {
+            return
+        }
         val artist = song.artists.firstOrNull() ?: return
         artistIconJob =
             scope.launch {
@@ -114,7 +115,9 @@ object DiscordRpcState {
     }
 
     internal fun updateDiscordRpc() {
-        if (!PlayerState.externalReportingEnabled || !discordRpcEnabled) {
+        if (!Settings.shared.enableDiscordIntegration) return
+        val remote = PlayerState.confirmedControllerPlayback
+        if (!PlayerState.externalReportingEnabled && remote == null) {
             DiscordRpcManager.clear()
             return
         }
@@ -124,7 +127,8 @@ object DiscordRpcState {
                 DiscordRpcManager.clear()
                 return
             }
-        val isPlaying = PlayerState.isPlaying
+        val isLoading = remote?.let { !it.ready && it.playbackError == null } ?: PlayerState.isPlaybackLoading
+        val isPlaying = remote?.let { it.playing && it.ready } ?: (!isLoading && PlayerState.isPlaying)
         val labels = labels()
 
         val timestamps =
@@ -136,8 +140,15 @@ object DiscordRpcState {
                 playing = isPlaying,
             )
 
-        val artistName = song.artists.joinToString { it.displayName }.ifEmpty { labels.unknownArtist }
+        val artistName = song.artists.displayNames().ifEmpty { labels.unknownArtist }
         val songTitle = song.title
+        val artist = song.artists.firstOrNull()
+        val artistIcon =
+            if (remote != null) {
+                artist?.let { artistIconCache[it.id ?: it.name] }
+            } else {
+                cachedArtistIcon
+            }
 
         val settings = Settings.shared
         val activity =
@@ -145,7 +156,7 @@ object DiscordRpcState {
                 song = song,
                 artistName = artistName,
                 albumName = song.album?.name,
-                artistThumbnail = (cachedArtistIcon ?: song.artists.firstOrNull()?.thumbnail).takeIf { settings.discordRpcShowArtistIcon },
+                artistThumbnail = (artistIcon ?: artist?.thumbnail).takeIf { settings.discordRpcShowArtistIcon },
                 songTitle = songTitle,
                 startTimestamp = timestamps.start,
                 endTimestamp = timestamps.end,
@@ -181,6 +192,7 @@ object DiscordRpcState {
             songId = song.id,
             isPlaying = isPlaying,
             status = PresenceStatus.Online,
+            isLoading = isLoading,
         )
     }
 }

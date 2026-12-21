@@ -85,6 +85,7 @@ import com.metrolist.shared.generated.resources.queued_song
 import com.metrolist.shared.generated.resources.remove_download
 import com.metrolist.shared.generated.resources.removed_dislike
 import com.metrolist.shared.generated.resources.removed_download
+import com.metrolist.shared.generated.resources.sleep_timer
 import com.metrolist.shared.generated.resources.song_details
 import com.metrolist.shared.generated.resources.suggested_to_host
 import com.metrolist.shared.generated.resources.system_equalizer_unavailable
@@ -94,17 +95,22 @@ import com.metrolist.shared.generated.resources.unknown_artist
 import com.metrolist.shared.generated.resources.volume
 import com.metrolist.shared.listentogether.ListenTogetherRoomRole
 import com.metrolist.shared.model.previewAspectRatio
+import com.metrolist.shared.playback.LocalPlayerSession
 import com.metrolist.shared.settings.MusicVideoQuality
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.displayName
+import com.metrolist.shared.settings.displayNames
 import com.metrolist.shared.settings.targetHeight
 import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.ui.LocalIsTv
+import com.metrolist.shared.ui.components.LocalPlayerAppColorScheme
 import com.metrolist.shared.ui.components.PlayerMenuAction
 import com.metrolist.shared.ui.components.PlayerMenuActionGroup
 import com.metrolist.shared.ui.components.PlayerMenuPrimaryActions
 import com.metrolist.shared.ui.components.PopupVisibility
+import com.metrolist.shared.ui.components.SleepTimerDialog
 import com.metrolist.shared.ui.components.TempoPitchControls
+import com.metrolist.shared.ui.components.isDislikedAsState
 import com.metrolist.shared.ui.components.rememberModalSheetState
 import com.metrolist.shared.ui.equalizer.EqualizerDialog
 import com.metrolist.shared.ui.equalizer.MetroEqSheet
@@ -138,6 +144,7 @@ import kotlin.math.roundToInt
 @Composable
 fun PlayerMenu(
     playerViewModel: PlayerViewModel,
+    hasSleepTimerButton: Boolean,
     volume: Float,
     onVolumeChange: (Float) -> Unit,
     playbackSpeed: Float,
@@ -151,12 +158,18 @@ fun PlayerMenu(
     onShowSongDetails: () -> Unit = onDismiss,
     extraActions: List<PlayerMenuAction> = emptyList(),
 ) {
+    val appColorScheme = LocalPlayerAppColorScheme.current ?: MaterialTheme.colorScheme
     val suggestedToHostText = stringResource(Res.string.suggested_to_host)
 
     val uiState by playerViewModel.uiState.collectAsState()
     val currentSong = uiState.currentSong
     val songTitle = currentSong?.title ?: stringResource(Res.string.unknown)
-    val artistName = currentSong?.artists?.joinToString(", ") { it.displayName } ?: stringResource(Res.string.unknown_artist)
+    val artistName =
+        currentSong
+            ?.artists
+            .orEmpty()
+            .displayNames()
+            .ifBlank { stringResource(Res.string.unknown_artist) }
     val thumbnail = currentSong?.displayThumbnail
     val firstArtistId = currentSong?.artists?.firstOrNull()?.id
     val blockedArtistText = pluralStringResource(Res.plurals.blocked_artists_count, 1, 1)
@@ -187,6 +200,24 @@ fun PlayerMenu(
     val menuSheetState = rememberModalSheetState()
     var showPlaybackSpeed by remember { mutableStateOf(false) }
     var showEqualizer by remember { mutableStateOf(false) }
+    val playerSession = LocalPlayerSession.current
+    var showSleepTimer by remember { mutableStateOf(false) }
+    if (playerSession != null) {
+        PopupVisibility(visible = showSleepTimer) {
+            val timerState by playerSession.sleepTimerState.collectAsState()
+            SleepTimerDialog(
+                state = timerState,
+                onDismiss = {
+                    showSleepTimer = false
+                    onDismiss()
+                },
+                onStart = playerSession::startSleepTimer,
+                onStopAfterCurrentSong = playerSession::stopAfterCurrentSong,
+                onStopAtEndOfPlaylist = playerSession::stopAtEndOfPlaylist,
+                onCancelTimer = playerSession::cancelSleepTimer,
+            )
+        }
+    }
     if (showEqualizer) {
         EqualizerDialog(
             onDismiss = { if (isTv) showEqualizer = false else onDismiss() },
@@ -228,7 +259,7 @@ fun PlayerMenu(
     var showVideoResolution by remember { mutableStateOf(false) }
     var downloadRefreshKey by remember { mutableIntStateOf(0) }
     var isDownloaded by remember(currentSong?.id) { mutableStateOf(false) }
-    val isDisliked = currentSong?.id?.let { SongLikeState.isDisliked(it) } ?: false
+    val isDisliked = currentSong?.id?.let { SongLikeState.isDislikedAsState(it) } ?: false
 
     LaunchedEffect(currentSong?.id, downloadRefreshKey) {
         val songId = currentSong?.id
@@ -236,7 +267,7 @@ fun PlayerMenu(
             if (songId == null) {
                 false
             } else {
-                audioCacheManager.isDownloaded(songId)
+                audioCacheManager.isDownloaded(songId, readSpanProbe = true)
             }
     }
 
@@ -352,9 +383,9 @@ fun PlayerMenu(
                                                 modifier = Modifier.weight(1f),
                                                 colors =
                                                     SliderDefaults.colors(
-                                                        thumbColor = MaterialTheme.colorScheme.primary,
-                                                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                                                        inactiveTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+                                                        thumbColor = appColorScheme.primary,
+                                                        activeTrackColor = appColorScheme.primary,
+                                                        inactiveTrackColor = appColorScheme.onSurfaceVariant.copy(alpha = 0.3f),
                                                     ),
                                             )
 
@@ -567,6 +598,13 @@ fun PlayerMenu(
                                                 }
                                             }),
                                             tempoPitchMenuAction(Settings.shared.varispeed) { showPlaybackSpeed = true },
+                                            playerSession?.takeUnless { isGuest || hasSleepTimerButton }?.let {
+                                                PlayerMenuAction(
+                                                    icon = MetrolistIcons.Outlined.Bedtime,
+                                                    title = stringResource(Res.string.sleep_timer),
+                                                    onClick = { showSleepTimer = true },
+                                                )
+                                            },
                                         ),
                                 )
                             }

@@ -3,11 +3,7 @@ package com.metrolist.shared.discord
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.discord_button1_text_default
@@ -40,38 +36,46 @@ import platform.UIKit.UIApplicationState
 internal fun IosDiscordPresenceEffect(
     playback: StateFlow<PlaybackUiState>,
     playbackSpeed: StateFlow<Float>,
+    reportingEnabled: StateFlow<Boolean>,
 ) {
     IosAppearanceProvider {
         val latestPlayback = rememberUpdatedState(playback)
         val latestSpeed = rememberUpdatedState(playbackSpeed)
+        val latestReporting = rememberUpdatedState(reportingEnabled)
         val unknownArtist = rememberUpdatedState(stringResource(Res.string.unknown_artist))
         val unknownAlbum = rememberUpdatedState(stringResource(Res.string.discord_unknown_album))
         val button1 = rememberUpdatedState(stringResource(Res.string.discord_button1_text_default))
         val button2 = rememberUpdatedState(stringResource(Res.string.discord_button2_text_default))
-        var foreground by remember {
-            mutableStateOf(UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground)
-        }
         DisposableEffect(Unit) {
+            DiscordRpcManager.setForeground(
+                UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground,
+            )
             val center = NSNotificationCenter.defaultCenter
             val background =
                 center.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue) {
-                    foreground = false
+                    DiscordRpcManager.setForeground(false)
                 }
             val active =
                 center.addObserverForName(UIApplicationDidBecomeActiveNotification, null, NSOperationQueue.mainQueue) {
-                    foreground = true
+                    DiscordRpcManager.setForeground(true)
                 }
             onDispose {
                 center.removeObserver(background)
                 center.removeObserver(active)
+                DiscordRpcManager.setForeground(false)
             }
         }
         LaunchedEffect(Unit) {
             maintainDiscordPlaybackSession(
                 updates =
-                    snapshotFlow { Triple(Settings.shared.enableDiscordIntegration, discordSettingsVisible, foreground) }
-                        .flatMapLatest { (enabled, settingsVisible, _) ->
-                            if (!enabled && !settingsVisible) {
+                    combine(
+                        snapshotFlow { Settings.shared.enableDiscordIntegration },
+                        discordSettingsVisible,
+                        snapshotFlow { latestReporting.value }.flatMapLatest { it },
+                    ) { enabled, settingsVisible, reporting -> (enabled to settingsVisible) to reporting }
+                        .flatMapLatest { (visibility, reporting) ->
+                            val (enabled, settingsVisible) = visibility
+                            if (!reporting || (!enabled && !settingsVisible)) {
                                 flowOf(DiscordPlaybackUpdate(false, null, null))
                             } else {
                                 snapshotFlow { latestPlayback.value to latestSpeed.value }
@@ -84,6 +88,7 @@ internal fun IosDiscordPresenceEffect(
                                                 durationMs = state.durationMs,
                                                 isPlaying = state.isPlaying,
                                                 playbackSpeed = speed,
+                                                isLoading = state.isLoading,
                                             )
                                         }
                                     }.distinctUntilChanged()
@@ -92,8 +97,6 @@ internal fun IosDiscordPresenceEffect(
                                             val settings = Settings.shared
                                             buildMobileDiscordPlaybackUpdate(
                                                 playback = playbackState,
-                                                settingsVisible = settingsVisible,
-                                                foreground = foreground,
                                                 settings = settings,
                                                 unknownArtist = unknownArtist.value,
                                                 unknownAlbum = unknownAlbum.value,
@@ -111,7 +114,12 @@ internal fun IosDiscordPresenceEffect(
                     if (activity == null) {
                         DiscordRpcManager.clear()
                     } else {
-                        DiscordRpcManager.setActivity(activity, update.songId)
+                        DiscordRpcManager.setActivity(
+                            activity,
+                            update.songId,
+                            update.isPlaying && !update.isLoading,
+                            isLoading = update.isLoading,
+                        )
                     }
                 },
             )

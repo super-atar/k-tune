@@ -23,6 +23,7 @@ import com.metrolist.shared.api.isLivePlayerResponse
 import com.metrolist.shared.api.musicvideo.CounterpartPositionMap
 import com.metrolist.shared.api.musicvideo.MusicVideoResolver
 import com.metrolist.shared.api.musicvideo.MusicVideoResult
+import com.metrolist.shared.auth.isDelegationInstallationOf
 import com.metrolist.shared.deviceconnect.DeviceCrypto
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.isLive
@@ -42,6 +43,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.http.Url
+import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -72,6 +74,12 @@ import kotlin.io.encoding.Base64
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 
+private val hlsBandwidthPattern = Regex("""(?:#EXT-X-STREAM-INF:|,)BANDWIDTH=(\d+)""")
+private val hlsResolutionPattern = Regex("""RESOLUTION=(\d+)x(\d+)""")
+private val hlsCodecsPattern = Regex("""CODECS="([^"]+)"""")
+private val hlsOriginPattern = Regex("^(https?://[^/]+)(/.*)?$")
+private val hlsRepeatedSlashPattern = Regex("(?<!:)//+")
+
 class DefaultStreamResolver(
     private val extractor: StreamExtractor,
     private val innerTube: InnerTube,
@@ -97,7 +105,7 @@ class DefaultStreamResolver(
         private const val CACHE_EXPIRY_SAFETY_WINDOW_MS = 10_000L
         private const val MAX_RESOURCE_CACHE_ENTRIES = 64
         private const val DEFAULT_RESOLVE_TIMEOUT_MS = 55_000L
-        private const val DIRECT_AUDIO_TIMEOUT_MS = 10_000L
+        private const val DIRECT_AUDIO_TIMEOUT_MS = 5_000L
 
         private const val PREFERRED_CLIENT_TIMEOUT_MS = 20_000L
         private val CUTOFF_PROFILES = setOf("VISIONOS_0_1__nopo", "VISIONOS_SABR__nopo")
@@ -212,15 +220,26 @@ class DefaultStreamResolver(
         tokenProvider?.invalidateAttestation()
     }
 
-    override suspend fun refreshPlayerConfigAfterStreamRejection(): Boolean =
-        try {
-            playerConfigRefresh()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            YtLogger.d(TAG, "player config rejection refresh failed type=${error::class.simpleName ?: "unknown"}")
-            false
+    override suspend fun refreshPlayerConfigAfterStreamRejection(): Boolean {
+        val refreshed =
+            try {
+                invalidateAttestation()
+                playerConfigRefresh()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                YtLogger.d(TAG, "player config rejection refresh failed type=${error::class.simpleName ?: "unknown"}")
+                false
+            }
+        stateMutex.withLock {
+            resourceCache.clear()
+            // Keep retries from joining resolutions started before the configuration refresh.
+            (normalFlights.keys + refreshFlights.keys).map { it.videoId }.toSet().forEach { videoId ->
+                videoGenerations[videoId] = (videoGenerations[videoId] ?: 0L) + 1L
+            }
         }
+        return refreshed
+    }
 
     override suspend fun resolve(
         videoId: String,
@@ -367,10 +386,14 @@ class DefaultStreamResolver(
             var invalidations = 0
             var resource: PlaybackResource? = null
             while (resource == null) {
+                val session = innerTube.sessionSnapshot()
                 try {
                     resource = resolveAttempt(videoId, requestedHints, audioQuality, sourceSong, refresh, preferLocal, excludedProfiles)
-                } catch (error: ResolutionInvalidatedException) {
+                } catch (error: CancellationException) {
                     currentCoroutineContext().ensureActive()
+                    val current = innerTube.sessionSnapshot()
+                    val delegationResolved = current.isDelegationInstallationOf(session)
+                    if (error !is ResolutionInvalidatedException && !delegationResolved) throw error
                     stateMutex.withLock { if (closed) throw error }
                     if (++invalidations >= MAX_INVALIDATION_RETRIES) {
                         throw StreamResolveException(
@@ -401,8 +424,9 @@ class DefaultStreamResolver(
         if (preferLocal && (!hints.wantVideo || !networkState().connected) && hints.playbackClientOverrideId == null) {
             localAudioSource?.resolve(videoId, sourceSong)?.let { return it }
         }
-        val sessionFingerprint = playbackSessionFingerprint()
-        val sessionIdentityFingerprint = playbackSessionIdentityFingerprint()
+        val session = innerTube.sessionSnapshot()
+        val sessionFingerprint = playbackSessionFingerprint(session)
+        val sessionIdentityFingerprint = session.playbackSessionIdentityFingerprint()
         val scope = networkState()
         invalidateNetworkScope(scope)
         val key =
@@ -518,19 +542,20 @@ class DefaultStreamResolver(
     ) {
         try {
             val resource =
-                currentExtractionCooldown().run {
-                    try {
-                        withTimeout(resolveTimeoutMs.milliseconds) {
-                            resolveUncached(videoId, hints, audioQuality, sourceSong, sessionFingerprint, key.excludedProfiles)
+                currentExtractionCooldown()
+                    .run {
+                        try {
+                            withTimeout(resolveTimeoutMs.milliseconds) {
+                                resolveUncached(videoId, hints, audioQuality, sourceSong, sessionFingerprint, key.excludedProfiles)
+                            }
+                        } catch (error: TimeoutCancellationException) {
+                            throw StreamResolveException(
+                                reason = StreamResolveException.Reason.NETWORK,
+                                message = "Unable to fetch stream data from YouTube.",
+                                cause = error,
+                            )
                         }
-                    } catch (error: TimeoutCancellationException) {
-                        throw StreamResolveException(
-                            reason = StreamResolveException.Reason.NETWORK,
-                            message = "Unable to fetch stream data from YouTube.",
-                            cause = error,
-                        )
-                    }
-                }
+                    }.copy(playbackTrackingSessionFingerprint = sessionIdentityFingerprint)
             val expiryMs = resource.expiresAt?.toEpochMilliseconds() ?: (nowMs + FALLBACK_RESOURCE_TTL_MS)
             stateMutex.withLock {
                 val currentSessionFingerprint = playbackSessionFingerprint()
@@ -540,19 +565,19 @@ class DefaultStreamResolver(
                             key
                         }
 
-                        playbackSessionIdentityFingerprint() == sessionIdentityFingerprint -> {
+                        innerTube.sessionSnapshot().playbackSessionIdentityFingerprint() == sessionIdentityFingerprint -> {
                             key.copy(sessionFingerprint = currentSessionFingerprint)
                         }
 
                         else -> {
-                            null
+                            throw ResolutionInvalidatedException("Playback session changed during stream resolution")
                         }
                     }
                 if (
                     flightMap[key] === flight &&
                     (videoGenerations[videoId] ?: 0L) == flight.generation &&
                     networkGeneration == flight.networkGeneration &&
-                    cacheKey?.networkScope == currentNetworkScope
+                    cacheKey.networkScope == currentNetworkScope
                 ) {
                     while (resourceCache.size >= MAX_RESOURCE_CACHE_ENTRIES) {
                         resourceCache.remove(resourceCache.keys.first())
@@ -884,15 +909,23 @@ class DefaultStreamResolver(
                 extractPreferred()
             } else {
                 withTimeoutOrNull(PREFERRED_CLIENT_TIMEOUT_MS) {
-                    (
-                        if (!extractHints.wantVideo && !isLive && !extractHints.sabrFirst && extractHints.allowSabr &&
-                            extractHints.playbackClientOverrideId == null
-                        ) {
-                            extractAutomaticAudio()
-                        } else {
-                            extractPreferred()
+                    val result =
+                        try {
+                            if (!extractHints.wantVideo && !isLive && !extractHints.sabrFirst && extractHints.allowSabr &&
+                                extractHints.playbackClientOverrideId == null
+                            ) {
+                                extractAutomaticAudio()
+                            } else {
+                                extractPreferred()
+                            }
+                        } catch (error: StreamResolveException) {
+                            // InnerTubeX reports a missing watch config as NETWORK even when no player request ran.
+                            if (!error.isWatchConfigFailure()) throw error
+                            lastSelectionFailure = error
+                            null
                         }
-                    ).also { preferredTimedOut = false }
+                    preferredTimedOut = false
+                    result
                 }
             }
         val preferredFailure = lastSelectionFailure
@@ -1001,6 +1034,7 @@ class DefaultStreamResolver(
 
         // Keep the queue audio ID as the resource identity even when extracting its music-video counterpart.
         val resourceSessionFingerprint = playbackSessionFingerprint()
+        val attestationReported = atomic(false)
         val resource =
             stream.toPlaybackResource(videoId, sourceSong?.duration, confirmedLive = false, hints.isLive != false).copy(
                 counterpartSource = counterpartSource,
@@ -1009,16 +1043,18 @@ class DefaultStreamResolver(
                 onSabrAttestationPending =
                     if (stream.sabrBootstrap != null) {
                         {
-                            resolverScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                if (playbackSessionFingerprint() == resourceSessionFingerprint) {
-                                    reportPlaybackFailure(
-                                        videoId,
-                                        stream.clientName,
-                                        null,
-                                        stream.profileId,
-                                        hints,
-                                        PlaybackFailureCategory.SABR_ATTESTATION,
-                                    )
+                            if (attestationReported.compareAndSet(false, true)) {
+                                resolverScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    if (playbackSessionFingerprint() == resourceSessionFingerprint) {
+                                        reportPlaybackFailure(
+                                            videoId,
+                                            stream.clientName,
+                                            null,
+                                            stream.profileId,
+                                            hints,
+                                            PlaybackFailureCategory.SABR_ATTESTATION,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1050,7 +1086,7 @@ class DefaultStreamResolver(
     private suspend fun currentExtractionCooldown(): ExtractionCooldown {
         invalidateNetworkScope(networkState())
         return stateMutex.withLock {
-            val scope = playbackSessionIdentityFingerprint() to networkGeneration
+            val scope = innerTube.sessionSnapshot().playbackSessionIdentityFingerprint() to networkGeneration
             if (cooldownScope != scope) {
                 cooldownScope = scope
                 extractionCooldown = ExtractionCooldown(elapsedMs)
@@ -1059,26 +1095,13 @@ class DefaultStreamResolver(
         }
     }
 
-    private fun playbackSessionFingerprint(): String {
-        val session = innerTube.sessionSnapshot()
+    private fun playbackSessionFingerprint(session: InnerTube.SessionSnapshot = innerTube.sessionSnapshot()): String {
         val values =
             listOf(
                 session.cookie.orEmpty(),
                 session.visitorData.orEmpty(),
                 session.dataSyncId.orEmpty(),
-                session.authUser,
-                session.locale.hl,
-                session.locale.gl,
-            )
-        return values.joinToString("|") { "${it.length}:$it" }.fingerprint()
-    }
-
-    private fun playbackSessionIdentityFingerprint(): String {
-        val session = innerTube.sessionSnapshot()
-        val values =
-            listOf(
-                session.cookie.orEmpty(),
-                session.dataSyncId.orEmpty(),
+                session.delegatedSessionId.orEmpty(),
                 session.authUser,
                 session.locale.hl,
                 session.locale.gl,
@@ -1206,6 +1229,12 @@ class DefaultStreamResolver(
         confirmedLive: Boolean,
         allowLiveHls: Boolean,
     ): PlaybackResource {
+        val audioBootstrap = sabrBootstrap
+        val videoBootstrap = sabrVideoBootstrap?.let { it.copy(poToken = it.poToken ?: audioBootstrap?.poToken) }
+        val tokenSupplier =
+            (audioBootstrap ?: videoBootstrap)
+                ?.takeIf { audioBootstrap?.poToken == null || videoBootstrap?.poToken == null }
+                ?.let { sabrStreamingTokenSupplier(it, profileId, innerTube, tokenProvider) }
         val durationSeconds = finiteDurationSeconds ?: sourceDurationSeconds?.takeIf { it > 0L }
         val isHls =
             mimeType.orEmpty().contains("mpegurl", ignoreCase = true) ||
@@ -1246,9 +1275,9 @@ class DefaultStreamResolver(
             videoBitrate = videoBitrate,
             videoItag = videoItag,
             videoContentLengthBytes = videoContentLengthBytes,
-            sabrBootstrap = sabrBootstrap,
-            sabrTokenSupplier = sabrBootstrap?.let { sabrStreamingTokenSupplier(it, profileId, innerTube, tokenProvider) },
-            sabrVideoBootstrap = sabrVideoBootstrap,
+            sabrBootstrap = audioBootstrap,
+            sabrTokenSupplier = tokenSupplier,
+            sabrVideoBootstrap = videoBootstrap,
             availableVideoHeights = availableVideoHeights,
         )
     }
@@ -1258,6 +1287,13 @@ private val ExtractedStream.finiteDurationSeconds: Long?
     get() =
         mediaMetadata?.durationSeconds?.takeIf { it > 0L }
             ?: sabrBootstrap?.durationMs?.div(1000L)?.takeIf { it > 0L }
+
+private fun StreamResolveException.isWatchConfigFailure(): Boolean {
+    if (reason != StreamResolveException.Reason.NETWORK || cause !is IllegalStateException) return false
+    val failures = diagnostics?.attempts?.filterNot { it.outcome.startsWith("selection:") } ?: return false
+    return failures.isNotEmpty() &&
+        failures.all { (it.clientName == "WATCH_PAGE" || it.clientName == "WATCH_PAGE_AUTH") && it.outcome.startsWith("config:") }
+}
 
 /**
  * The last-resort stage only asks tokenless visionOS, so its verdict must not hide what the full client set
@@ -1282,6 +1318,7 @@ private fun StreamResolveException.afterPreferredClients(
     return StreamResolveException(
         reason = if (unprovenUnavailable) StreamResolveException.Reason.NO_PLAYABLE_STREAM else (preferred ?: this).reason,
         message = (preferred ?: this).message.takeUnless { unprovenUnavailable } ?: "No playable stream found for this track.",
+        cause = preferred?.cause,
         diagnostics =
             StreamDiagnostics(
                 attempts = preferredAttempts + diagnostics?.attempts.orEmpty(),
@@ -1358,6 +1395,19 @@ private fun readProtoVarint(
 
 private fun PlaybackNetworkState.cacheScope(): String = "$scope:${if (connected) "validated" else "offline"}"
 
+fun InnerTube.SessionSnapshot.playbackSessionIdentityFingerprint(): String {
+    val values =
+        listOf(
+            cookie.orEmpty(),
+            dataSyncId.orEmpty(),
+            delegatedSessionId.orEmpty(),
+            authUser,
+            locale.hl,
+            locale.gl,
+        )
+    return values.joinToString("|") { "${it.length}:$it" }.fingerprint()
+}
+
 private fun String.fingerprint(): String =
     DeviceCrypto.sha256(encodeToByteArray()).joinToString("") {
         it.toUByte().toString(16).padStart(2, '0')
@@ -1391,16 +1441,16 @@ internal fun parseHlsMasterPlaylist(
                     resolveHlsVariantUrl(masterUrl, trimmed) ?: trimmed
                 }
             val bandwidth =
-                Regex("""(?:#EXT-X-STREAM-INF:|,)BANDWIDTH=(\d+)""")
+                hlsBandwidthPattern
                     .find(currentInfo)
                     ?.groupValues
                     ?.get(1)
                     ?.toLongOrNull() ?: 0L
-            val resMatch = Regex("""RESOLUTION=(\d+)x(\d+)""").find(currentInfo)
+            val resMatch = hlsResolutionPattern.find(currentInfo)
             val width = resMatch?.groupValues?.get(1)?.toIntOrNull() ?: 0
             val height = resMatch?.groupValues?.get(2)?.toIntOrNull() ?: 0
             val codecs =
-                Regex("""CODECS="([^"]+)"""")
+                hlsCodecsPattern
                     .find(currentInfo)
                     ?.groupValues
                     ?.get(1)
@@ -1418,7 +1468,7 @@ private fun resolveHlsVariantUrl(
     variant: String,
 ): String? {
     if (variant.startsWith("https://") || variant.startsWith("http://")) return variant
-    val match = Regex("^(https?://[^/]+)(/.*)?$").find(masterUrl) ?: return null
+    val match = hlsOriginPattern.find(masterUrl) ?: return null
     val origin = match.groupValues[1]
     if (variant.startsWith("/")) return origin + variant
     val path =
@@ -1426,5 +1476,5 @@ private fun resolveHlsVariantUrl(
             .getOrNull(2)
             .orEmpty()
             .substringBeforeLast('/', "")
-    return "$origin/$path/$variant".replace(Regex("(?<!:)//+"), "/")
+    return "$origin/$path/$variant".replace(hlsRepeatedSlashPattern, "/")
 }

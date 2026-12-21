@@ -29,6 +29,7 @@ import java.awt.EventQueue
 import javax.swing.JDialog
 import javax.swing.JFrame
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.system.exitProcess
 import androidx.compose.ui.window.ApplicationScope as AwtApplicationScope
 import dev.nucleusframework.window.tao.ApplicationScope as TaoApplicationScope
 import java.awt.Window as AwtWindow
@@ -90,7 +91,7 @@ internal fun runOnDesktopUiThread(action: () -> Unit) {
 
 internal fun desktopApplication(content: @Composable DesktopApplicationScope.() -> Unit) {
     if (WaylandScale.isNativeWaylandActive()) {
-        taoApplication {
+        taoApplication(exitProcessOnExit = false) {
             val taoScope = this
             val scope =
                 remember(taoScope) {
@@ -105,7 +106,7 @@ internal fun desktopApplication(content: @Composable DesktopApplicationScope.() 
                 scope.content()
             }
         }
-        return
+        exitProcess(0)
     }
 
     application {
@@ -123,6 +124,12 @@ internal fun desktopApplication(content: @Composable DesktopApplicationScope.() 
     }
 }
 
+internal enum class WindowFrameStyle {
+    System,
+    Custom,
+    Borderless,
+}
+
 @Composable
 internal fun DesktopWindow(
     onCloseRequest: () -> Unit,
@@ -130,7 +137,7 @@ internal fun DesktopWindow(
     state: WindowState = rememberWindowState(),
     visible: Boolean = true,
     icon: Painter? = null,
-    undecorated: Boolean = false,
+    frameStyle: WindowFrameStyle = WindowFrameStyle.System,
     transparent: Boolean = false,
     resizable: Boolean = true,
     alwaysOnTop: Boolean = false,
@@ -149,10 +156,11 @@ internal fun DesktopWindow(
             visible = visible,
             alwaysOnTop = alwaysOnTop,
             resizable = resizable,
-            undecorated = undecorated,
+            // Only Tao's custom frame requests client-side decorations from KWin.
+            undecorated = frameStyle == WindowFrameStyle.Borderless,
             transparent = transparent,
             compositionLocalContext = compositionLocalContext,
-            systemDecorations = !undecorated,
+            systemDecorations = frameStyle == WindowFrameStyle.System,
         ) {
             val tao = window
             val scope =
@@ -176,7 +184,7 @@ internal fun DesktopWindow(
         visible = visible,
         title = title,
         icon = icon,
-        undecorated = undecorated,
+        undecorated = frameStyle != WindowFrameStyle.System,
         transparent = transparent,
         resizable = resizable,
         alwaysOnTop = alwaysOnTop,

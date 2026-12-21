@@ -6,11 +6,13 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.widget.Toast
 import androidx.media3.datasource.DefaultHttpDataSource
 import coil3.ImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
+import com.metrolist.android.R
 import com.metrolist.android.ui.player.CanvasCache
 import com.metrolist.android.ui.player.canvasCacheIdentity
 import com.metrolist.android.ui.player.prepareCanvasClips
@@ -26,7 +28,6 @@ import com.metrolist.shared.playback.SeekableMediaSource
 import com.metrolist.shared.settings.AnimatedCoverResolution
 import com.metrolist.shared.settings.MusicVideoQuality
 import com.metrolist.shared.settings.Settings
-import com.metrolist.shared.settings.YouTubeCanvasMode
 import com.metrolist.shared.state.GlobalYouTube
 import com.metrolist.shared.ui.theme.DefaultThemeColor
 import com.metrolist.shared.utils.canonicalArtworkUrl
@@ -82,9 +83,15 @@ class AndroidPlayerPlatformServices(
         context.startActivity(Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    override fun copyText(text: String) {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        clipboard.setPrimaryClip(ClipData.newPlainText("Metrolist", text))
+    override fun copyText(text: String): Boolean {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+        return try {
+            clipboard.setPrimaryClip(ClipData.newPlainText("Metrolist", text))
+            true
+        } catch (_: SecurityException) {
+            Toast.makeText(context, R.string.clipboard_copy_failed, Toast.LENGTH_SHORT).show()
+            false
+        }
     }
 
     override suspend fun spotifyCanvas(
@@ -99,7 +106,7 @@ class AndroidPlayerPlatformServices(
         song
             .toAndroidContentHints(wantVideo = true)
             .copy(maxVideoHeight = androidVideoMaxHeight(MusicVideoQuality.AUTO, automaticVideoMaxHeight()))
-            .withStreamCapabilities(allowHls = false, allowSabr = true, allowBoundedRange = true)
+            .withStreamCapabilities(allowHls = false, allowSabr = false, allowBoundedRange = true)
 
     override suspend fun cachedAnimatedCover(
         songId: String,
@@ -122,10 +129,9 @@ class AndroidPlayerPlatformServices(
 
     override suspend fun cachedMusicVideoCanvas(
         songId: String,
-        mode: YouTubeCanvasMode,
         quality: MusicVideoQuality,
     ): MusicVideoCanvas? {
-        val key = CanvasCache.key(songId, CanvasContentSource.YOUTUBE_MUSIC_VIDEO.name, "${quality.name}:${mode.name}")
+        val key = CanvasCache.key(songId, CanvasContentSource.YOUTUBE_MUSIC_VIDEO.name, quality.name)
         val entry = CanvasCache.get(context).find(key) ?: return null
         return localMusicVideoCanvas(songId, entry.url, entry.mimeType, entry.durationMs, key)
     }
@@ -133,18 +139,12 @@ class AndroidPlayerPlatformServices(
     override suspend fun prepareMusicVideoCanvas(
         songId: String,
         canvas: MusicVideoCanvas,
-        mode: YouTubeCanvasMode,
         quality: MusicVideoQuality,
         preload: Boolean,
     ): MusicVideoCanvas {
-        if (preload) cachedMusicVideoCanvas(songId, mode, quality)?.let { return it }
-        val cacheKey = CanvasCache.key(songId, CanvasContentSource.YOUTUBE_MUSIC_VIDEO.name, "${quality.name}:${mode.name}")
-        val streamingKey =
-            if (mode == YouTubeCanvasMode.SHORT_CLIPS) {
-                CanvasCache.key(songId, CanvasContentSource.YOUTUBE_MUSIC_VIDEO.name, "${quality.name}:${mode.name}:stream")
-            } else {
-                cacheKey
-            }
+        if (preload) cachedMusicVideoCanvas(songId, quality)?.let { return it }
+        val cacheKey = CanvasCache.key(songId, CanvasContentSource.YOUTUBE_MUSIC_VIDEO.name, quality.name)
+        val streamingKey = CanvasCache.key(songId, CanvasContentSource.YOUTUBE_MUSIC_VIDEO.name, "${quality.name}:stream")
         if (!preload || Settings.shared.animatedArtworkCacheSize == 0) {
             return canvas.copy(cacheKey = streamingKey)
         }
@@ -172,7 +172,7 @@ class AndroidPlayerPlatformServices(
                     }
                 }
             try {
-                if (mode != YouTubeCanvasMode.SHORT_CLIPS || canvas.clips.isEmpty() || resource.hasSabrVideo) {
+                if (canvas.clips.isEmpty() || resource.hasSabrVideo) {
                     val entry =
                         CanvasCache.get(context).preload(
                             cacheKey,

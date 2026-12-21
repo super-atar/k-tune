@@ -19,13 +19,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalToggleButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
@@ -34,7 +32,6 @@ import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.VerticalSlider
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
@@ -47,6 +44,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -87,6 +87,7 @@ import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.navigationPopupSource
 import com.metrolist.shared.ui.theme.currentAppLocaleList
+import com.metrolist.shared.ui.utils.measureAtLookaheadSize
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import java.text.NumberFormat
@@ -94,7 +95,7 @@ import java.util.Locale
 
 @Composable
 fun DesktopPlayerConnectedButtonGroup(
-    onQueueClick: () -> Unit,
+    onQueueClick: (() -> Unit)?,
     onLyricsClick: (() -> Unit)?,
     isLyricsActive: Boolean = false,
     isQueueActive: Boolean = false,
@@ -116,6 +117,7 @@ fun DesktopPlayerConnectedButtonGroup(
     sleepTimerContentDescription: String? = null,
     onVideoClick: (() -> Unit)? = null,
     isVideoActive: Boolean = false,
+    isVideoEnabled: Boolean = true,
     onSubtitleClick: (() -> Unit)? = null,
     isSubtitleActive: Boolean = false,
     onCastClick: (() -> Unit)? = null,
@@ -125,17 +127,18 @@ fun DesktopPlayerConnectedButtonGroup(
     touchTarget: Dp = 40.dp,
     sectioned: Boolean = false,
 ) {
-    val darkTheme = Settings.shared.getCurrentThemeIsDark()
     val height = if (compact) 36.dp else touchTarget
     val iconSize = if (compact) 20.dp else 24.dp
     val leftActions =
         listOfNotNull(
-            PlayerControlAction(
-                MetrolistIcons.AutoMirrored.Filled.QueueMusic,
-                stringResource(Res.string.queue),
-                onQueueClick,
-                isQueueActive,
-            ),
+            onQueueClick?.let {
+                PlayerControlAction(
+                    MetrolistIcons.AutoMirrored.Filled.QueueMusic,
+                    stringResource(Res.string.queue),
+                    it,
+                    isQueueActive,
+                )
+            },
             onLyricsClick?.let {
                 PlayerControlAction(
                     MetrolistIcons.Default.Lyrics,
@@ -196,6 +199,7 @@ fun DesktopPlayerConnectedButtonGroup(
                     stringResource(Res.string.video_viewer),
                     it,
                     isVideoActive,
+                    enabled = isVideoEnabled,
                 )
             },
             onSubtitleClick?.let {
@@ -264,7 +268,6 @@ fun DesktopPlayerConnectedButtonGroup(
             onVolumeChange((volume - delta * 0.05f).coerceIn(0f, 1f))
             event.changes.forEach { it.consume() }
         }
-    val filledTonalToggleButtonDefaults = FilledTonalToggleButtonDefaults.colors()
     val minimumTouchTarget = LocalMinimumInteractiveComponentSize.current.takeOrElse { 0.dp }
 
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
@@ -280,7 +283,7 @@ fun DesktopPlayerConnectedButtonGroup(
             var overflowWidth by remember(groupIndex, sectioned) { mutableIntStateOf(0) }
             val density = LocalDensity.current
             val spacingPx = with(density) { ButtonGroupDefaults.ConnectedSpaceBetween.toPx() }
-            val itemWidthPx = with(density) { (height + 8.dp).coerceAtLeast(minimumTouchTarget).toPx() }
+            val itemWidthPx = with(density) { playerGroupButtonWidth(height).coerceAtLeast(minimumTouchTarget).toPx() }
             val overflowWidthPx =
                 if (overflowWidth > 0) {
                     overflowWidth.toFloat()
@@ -303,7 +306,7 @@ fun DesktopPlayerConnectedButtonGroup(
                                     if (menuState.isShowing) {
                                         MaterialTheme.colorScheme.secondary
                                     } else {
-                                        MaterialTheme.colorScheme.secondaryContainer
+                                        playerInactiveControlContainerColor()
                                     },
                                 contentColor =
                                     if (menuState.isShowing) {
@@ -319,6 +322,7 @@ fun DesktopPlayerConnectedButtonGroup(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier =
                     Modifier
+                        .measureAtLookaheadSize()
                         .height(height)
                         .onSizeChanged { measuredWidth = it.width }
                         .then(if (sectioned) Modifier else Modifier.weight(1f, fill = false))
@@ -330,53 +334,35 @@ fun DesktopPlayerConnectedButtonGroup(
                             val interactionSource = remember { MutableInteractionSource() }
                             val startsSegment = index == 0
                             val endsSegment = index == lastVisibleIndex
+                            val focusRequester = remember { FocusRequester() }
+                            var focused by remember { mutableStateOf(false) }
+                            // Capture focus before the position change replaces the toggle's focus target.
+                            val restoreFocus = remember(endsSegment) { focused && action.enabled }
+                            if (restoreFocus) {
+                                LaunchedEffect(endsSegment) { focusRequester.requestFocus() }
+                            }
                             Box {
-                                ToggleButton(
+                                PlayerGroupToggleButton(
                                     checked = action.checked == true,
                                     interactionSource = interactionSource,
                                     onCheckedChange = { action.onClick() },
                                     enabled = action.enabled,
-                                    shapes =
-                                        when {
-                                            startsSegment && endsSegment -> {
-                                                ButtonGroupDefaults.connectedLeadingButtonShapes(
-                                                    shape = CircleShape,
-                                                    pressedShape = CircleShape,
-                                                    checkedShape = CircleShape,
-                                                )
-                                            }
-
-                                            startsSegment -> {
-                                                ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                            }
-
-                                            endsSegment -> {
-                                                ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                            }
-
-                                            else -> {
-                                                ButtonGroupDefaults.connectedMiddleButtonShapes()
-                                            }
-                                        }.let { it.copy(pressedShape = it.shape, checkedShape = it.shape) }.withStaticCorners(),
-                                    colors =
-                                        FilledTonalToggleButtonDefaults.colors(
-                                            containerColor =
-                                                filledTonalToggleButtonDefaults.containerColor.copy(
-                                                    alpha = if (darkTheme) 0.5f else 1f,
-                                                ),
-                                        ),
+                                    leading = startsSegment,
+                                    trailing = endsSegment,
+                                    height = height,
                                     contentPadding = PaddingValues(horizontal = if (action.text != null) 8.dp else 0.dp),
                                     modifier =
                                         Modifier
+                                            .focusRequester(focusRequester)
+                                            .onFocusChanged { focused = it.isFocused }
                                             .navigationPopupSource()
-                                            .height(height)
                                             .then(
                                                 if (action.text !=
                                                     null
                                                 ) {
-                                                    Modifier.widthIn(min = height + 8.dp)
+                                                    Modifier.widthIn(min = playerGroupButtonWidth(height))
                                                 } else {
-                                                    Modifier.width(height + 8.dp)
+                                                    Modifier.width(playerGroupButtonWidth(height))
                                                 },
                                             ).then(
                                                 if (action ===

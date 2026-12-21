@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,6 +40,8 @@ import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.delete
 import com.metrolist.shared.generated.resources.edit
 import com.metrolist.shared.generated.resources.more_options
+import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.ui.components.DropdownMenuPopup
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.menu.groupedMenuItemShapes
@@ -76,6 +77,7 @@ fun HistoryEntryRow(
     showInlineMenu: Boolean = true,
     editText: String = stringResource(Res.string.edit),
     deleteText: String = stringResource(Res.string.delete),
+    isAiLabeled: Boolean = false,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -138,16 +140,19 @@ fun HistoryEntryRow(
                     title,
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
+                    maxLines = if (Settings.shared.multilineSongTitles) 3 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    "${artists}${if (album != null) " ·\u00a0$album" else ""}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isAiLabeled) AiBadge(Modifier.padding(end = 4.dp))
+                    Text(
+                        "${artists}${if (album != null) " ·\u00a0$album" else ""}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (relativeTimeText != null) {
                     Text(
                         relativeTimeText,

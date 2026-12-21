@@ -21,7 +21,7 @@ object LinuxSecretServiceProbe {
             Properties().apply {
                 setProperty("desktopLegacySecretCleanupV2", "true")
                 setProperty("desktopLegacyPreferencesMigrated", "true")
-                setProperty("desktopAutoCacheDefaultDisabledV1", "true")
+                setProperty("desktopAutoCacheDefaultEnabledV1", "true")
             }
         val store = withStartupCredentialDeadline { LinuxSecretServiceStore(file) }
         val settings = DesktopFileSettings(File(root, "profile/settings.properties"), public, store)
@@ -54,6 +54,44 @@ object LinuxSecretServiceProbe {
                     assertEquals(entry.substringAfter('='), settings.getStringOrNull(entry.substringBefore('=')))
                 }
                 assertFalse(file.exists())
+            }
+
+            "service-restart" -> {
+                assertFalse(store.isPending)
+                assertEquals("SAPISID=fake-cookie", store.get("innerTubeCookie"))
+                println("READY service-restart")
+                System.out.flush()
+                check(readln() == "service-stopped")
+                settings.putString("lastFmSession", "lastfm-while-service-absent")
+                assertFalse(store.recover())
+                assertTrue(file.exists())
+                println("PENDING service-restart")
+                System.out.flush()
+                check(readln() == "service-restarted")
+                assertTrue(store.recover())
+                assertFalse(store.isPending)
+                assertEquals("SAPISID=fake-cookie", store.get("innerTubeCookie"))
+                assertEquals("lastfm-while-service-absent", store.get("lastFmSession"))
+                assertFalse(file.exists())
+            }
+
+            "portal-version-timeout" -> {
+                assertTrue(store.isPending)
+                println("PENDING portal-version-timeout")
+                System.out.flush()
+                check(readln() == "portal-resumed")
+                if (!store.recover()) assertTrue(store.recover())
+                assertFalse(store.isPending)
+                assertFalse(file.exists())
+            }
+
+            "session-lifecycle" -> {
+                repeat(8) { index ->
+                    settings.putString("lastFmSession", "fake-session-$index")
+                    assertTrue(store.recover())
+                }
+                settings.putString("lastFmSession", "fake-lastfm")
+                assertTrue(store.recover())
             }
 
             "tool-recovery" -> {
@@ -161,6 +199,20 @@ object LinuxSecretServiceProbe {
             "cleared" -> {
                 assertFalse(store.isPending)
                 assertTrue(store.snapshot().isEmpty())
+                assertFalse(file.exists())
+            }
+
+            "portal-remove" -> {
+                assertFalse(store.isPending)
+                store.remove("innerTubeCookie")
+                assertTrue(store.recover())
+                assertFalse(file.exists())
+            }
+
+            "portal-removed" -> {
+                assertFalse(store.isPending)
+                assertFalse(store.hasKey("innerTubeCookie"))
+                assertEquals("fake-lastfm", store.get("lastFmSession"))
                 assertFalse(file.exists())
             }
 

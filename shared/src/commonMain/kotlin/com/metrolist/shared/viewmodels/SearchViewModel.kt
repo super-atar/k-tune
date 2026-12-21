@@ -2,6 +2,9 @@ package com.metrolist.shared.viewmodels
 
 import com.metrolist.innertubex.utils.YouTubeUrlParser
 import com.metrolist.shared.api.YouTubeRepository
+import com.metrolist.shared.auth.isDelegationInstallationOf
+import com.metrolist.shared.auth.isVisitorPublicationOf
+import com.metrolist.shared.model.SearchContinuation
 import com.metrolist.shared.model.SearchFilter
 import com.metrolist.shared.model.SearchResultPage
 import com.metrolist.shared.model.SearchSuggestions
@@ -48,7 +51,7 @@ class SearchViewModel(
     private val searchHistoryRevisions = mutableMapOf<String, Long>()
     private val removedRemoteSearchQueries = mutableSetOf<String>()
     private var nextSearchHistoryRevision = 0L
-    private var loadingContinuation: String? = null
+    private var loadingContinuation: SearchContinuation? = null
     private var loadMoreGeneration = 0
     private val consumedContinuations = mutableSetOf<String>()
     private var unfilteredRecentSearchItems = emptyList<YTItem>()
@@ -115,7 +118,7 @@ class SearchViewModel(
                                 searchSuggestions =
                                     result.copy(
                                         queries = BlockedContent.filterSearchQueries(result.queries),
-                                        recommendedItems = BlockedContent.filterSearchItems(result.recommendedItems),
+                                        recommendedItems = BlockedContent.filterSearchItems(result.recommendedItems, BlockedContent.feedSnapshot()),
                                     ),
                             )
                         }
@@ -286,7 +289,7 @@ class SearchViewModel(
                     ) {
                         return@launch
                     }
-                    consumedContinuations += continuation
+                    consumedContinuations += continuation.token
                     _uiState.update { current ->
                         if (!isCurrentSearchRequest(current, query, filter, submitted) ||
                             current.filteredResults?.continuation != continuation
@@ -357,7 +360,10 @@ class SearchViewModel(
             if (currentHistory.size > 10) {
                 currentHistory.removeAt(currentHistory.size - 1)
             }
-            state.copy(searchHistory = currentHistory)
+            state.copy(
+                searchHistory = currentHistory,
+                remoteSearchHistoryFeedbackTokens = state.remoteSearchHistoryFeedbackTokens - query,
+            )
         }
     }
 
@@ -405,7 +411,7 @@ class SearchViewModel(
                 searchHistory = localSearchHistory,
                 remoteSearchHistoryFeedbackTokens = emptyMap(),
                 searchHistoryClearGeneration = it.searchHistoryClearGeneration + 1,
-                pendingSearchHistoryClears = 0,
+                searchHistoryRemovalCount = null,
             )
         }
     }
@@ -430,7 +436,23 @@ class SearchViewModel(
         historySyncJob?.cancel()
         val session = repository.sessionSnapshot()
         val state = _uiState.value
+
+        fun isCurrentSession(): Boolean {
+            val current = repository.sessionSnapshot()
+            return current == session || current.isDelegationInstallationOf(session) || current.isVisitorPublicationOf(session)
+        }
         val clearGeneration = state.searchHistoryClearGeneration
+
+        fun updateProgress(count: Int?) {
+            _uiState.update { current ->
+                if (current.searchHistoryClearGeneration == clearGeneration) {
+                    current.copy(searchHistoryRemovalCount = count)
+                } else {
+                    current
+                }
+            }
+        }
+
         val remoteTokens = state.remoteSearchHistoryFeedbackTokens.values.toList()
         val revisions =
             (state.searchHistory + localSearchHistory).distinct().associateWith { query ->
@@ -439,23 +461,23 @@ class SearchViewModel(
         val newlyRemovedQueries = revisions.keys.map(String::lowercase).toSet() - removedRemoteSearchQueries
         removedRemoteSearchQueries.addAll(newlyRemovedQueries)
         _uiState.update {
-            it.copy(searchHistory = emptyList(), pendingSearchHistoryClears = it.pendingSearchHistoryClears + 1)
+            it.copy(searchHistory = emptyList(), searchHistoryRemovalCount = 0)
         }
         historyMutationJob =
             scope
                 .launch {
                     historyMutationMutex.withLock {
                         try {
-                            if (repository.sessionSnapshot() != session) return@withLock
-                            repository.clearSearchHistory(remoteTokens)
-                            if (repository.sessionSnapshot() != session) return@withLock
+                            if (!isCurrentSession()) return@withLock
+                            repository.clearSearchHistory(remoteTokens, ::updateProgress)
+                            if (!isCurrentSession()) return@withLock
                             val unchangedQueries = revisions.filter { (query, revision) -> searchHistoryRevisions[query] == revision }.keys
                             removeLocalSearchHistory(unchangedQueries)
                             removedRemoteSearchQueries.addAll(unchangedQueries.map(String::lowercase))
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
-                            if (repository.sessionSnapshot() != session) return@withLock
+                            if (!isCurrentSession()) return@withLock
                             val unchangedQueries = revisions.filter { (query, revision) -> searchHistoryRevisions[query] == revision }.keys
                             removedRemoteSearchQueries.removeAll(
                                 newlyRemovedQueries.intersect(unchangedQueries.map(String::lowercase).toSet()),
@@ -472,15 +494,7 @@ class SearchViewModel(
                         }
                     }
                 }.also { job ->
-                    job.invokeOnCompletion {
-                        _uiState.update { current ->
-                            if (current.searchHistoryClearGeneration == clearGeneration) {
-                                current.copy(pendingSearchHistoryClears = current.pendingSearchHistoryClears - 1)
-                            } else {
-                                current
-                            }
-                        }
-                    }
+                    job.invokeOnCompletion { updateProgress(null) }
                 }
     }
 
@@ -657,7 +671,7 @@ class SearchViewModel(
         val selectedFilter: SearchFilter? = null,
         val searchHistory: List<String> = emptyList(),
         internal val searchHistoryClearGeneration: Long = 0L,
-        internal val pendingSearchHistoryClears: Int = 0,
+        internal val searchHistoryRemovalCount: Int? = null,
         val historyMutationFailures: Int = 0,
         val remoteSearchHistoryFeedbackTokens: Map<String, String> = emptyMap(),
         val recentSearchItems: List<YTItem> = emptyList(),
@@ -667,7 +681,7 @@ class SearchViewModel(
         val searchFailed: Boolean = false,
         val loadMoreFailed: Boolean = false,
     ) {
-        val isClearingSearchHistory: Boolean get() = pendingSearchHistoryClears > 0
+        val isClearingSearchHistory: Boolean get() = searchHistoryRemovalCount != null
     }
 }
 
@@ -748,19 +762,19 @@ internal fun SearchViewModel.SearchUiState.clearUnavailableSearchFilter(
 internal fun appendSearchResultPage(
     current: SearchResultPage?,
     next: SearchResultPage,
-    requestedContinuation: String,
+    requestedContinuation: SearchContinuation,
     consumedContinuations: Set<String> = emptySet(),
 ): SearchResultPage {
     val items = (current?.items.orEmpty() + next.items).distinctBy(YTItem::id)
     return SearchResultPage(
         items = items,
-        continuation = next.continuation?.takeUnless { it == requestedContinuation || it in consumedContinuations },
+        continuation = next.continuation?.takeUnless { it.token == requestedContinuation.token || it.token in consumedContinuations },
     )
 }
 
 internal fun canLoadMoreFilteredResults(
     state: SearchViewModel.SearchUiState,
-    loadingContinuation: String?,
+    loadingContinuation: SearchContinuation?,
 ): Boolean =
     state.selectedFilter != null &&
         state.filteredResults?.continuation != null &&

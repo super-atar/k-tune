@@ -39,7 +39,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -54,7 +53,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -89,6 +87,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -105,7 +104,9 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import com.metrolist.shared.generated.resources.*
+import com.metrolist.shared.playlistimport.PlaylistImportProgressIndicator
 import com.metrolist.shared.ui.LocalIsTv
+import com.metrolist.shared.ui.components.CollapsingTopAppBar
 import com.metrolist.shared.ui.components.ExpressiveSwitch
 import com.metrolist.shared.ui.components.RefreshIndicator
 import com.metrolist.shared.ui.components.SwipeBackLayout
@@ -284,6 +285,9 @@ internal fun SharedSettingsRegistryScreen(
                                     modifier = Modifier.singleLineMarquee(),
                                 )
                             }
+                            if (host.platform == SettingsPlatform.DESKTOP) {
+                                PlaylistImportProgressIndicator()
+                            }
                             IconButton(onClick = host.onClose, shapes = IconButtonDefaults.shapes()) {
                                 Icon(MetrolistIcons.Default.Close, stringResource(Res.string.close))
                             }
@@ -343,6 +347,7 @@ internal fun SharedSettingsRegistryScreen(
                             onNavigate = { openPage(it, parentPageId = page.id) },
                             onSettingValueChanged = { settingsRevision++ },
                             onRefresh = host.pageRefresh(page.id),
+                            platform = host.platform,
                         )
                     }
                 }
@@ -390,23 +395,8 @@ private fun CompactSettingsHome(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = {
-                    when {
-                        host.title != null -> {
-                            Text(host.title, fontWeight = MaterialTheme.typography.titleLargeEmphasized.fontWeight)
-                        }
-
-                        host.platform != SettingsPlatform.DESKTOP -> {
-                            Text(
-                                stringResource(Res.string.settings),
-                                fontWeight = MaterialTheme.typography.titleLargeEmphasized.fontWeight,
-                            )
-                        }
-
-                        else -> {}
-                    }
-                },
+            CollapsingTopAppBar(
+                title = host.title ?: stringResource(Res.string.settings).takeUnless { host.platform == SettingsPlatform.DESKTOP },
                 navigationIcon = {
                     if (host.platform != SettingsPlatform.DESKTOP) {
                         IconButton(
@@ -423,6 +413,7 @@ private fun CompactSettingsHome(
                 },
                 actions = {
                     if (host.platform == SettingsPlatform.DESKTOP) {
+                        PlaylistImportProgressIndicator()
                         IconButton(onClick = host.onClose, shapes = IconButtonDefaults.shapes()) {
                             Icon(MetrolistIcons.Default.Close, stringResource(Res.string.close))
                         }
@@ -484,6 +475,7 @@ private fun CompactSettingsDetail(
     onNavigate: (SettingsPageId) -> Unit,
     onSettingValueChanged: () -> Unit,
     onRefresh: (() -> Unit)? = null,
+    platform: SettingsPlatform? = null,
 ) {
     val isTv = LocalIsTv.current
     val contentFocusRequester = remember { FocusRequester() }
@@ -492,8 +484,8 @@ private fun CompactSettingsDetail(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(page.title, fontWeight = MaterialTheme.typography.titleLargeEmphasized.fontWeight) },
+            CollapsingTopAppBar(
+                title = page.title,
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
@@ -504,6 +496,11 @@ private fun CompactSettingsDetail(
                         shapes = IconButtonDefaults.shapes(),
                     ) {
                         Icon(MetrolistIcons.AutoMirrored.Filled.ArrowBack, stringResource(Res.string.back))
+                    }
+                },
+                actions = {
+                    if (platform == SettingsPlatform.DESKTOP) {
+                        PlaylistImportProgressIndicator()
                     }
                 },
                 colors =
@@ -1269,7 +1266,7 @@ private fun SettingsItemRow(
                                     titleColor.copy(alpha = 0.38f)
                                 },
                             textAlign = TextAlign.End,
-                            modifier = Modifier.widthIn(max = 128.dp),
+                            modifier = Modifier.settingsValueWidth(),
                         )
                         Spacer(Modifier.width(8.dp))
                     }
@@ -1296,7 +1293,7 @@ private fun SettingsItemRow(
                             style = MaterialTheme.typography.labelLarge,
                             color = valueColor,
                             textAlign = TextAlign.End,
-                            modifier = Modifier.widthIn(max = 128.dp),
+                            modifier = Modifier.settingsValueWidth(),
                         )
                         Spacer(Modifier.width(8.dp))
                     }
@@ -1310,7 +1307,7 @@ private fun SettingsItemRow(
                             style = MaterialTheme.typography.labelLarge,
                             color = valueColor,
                             textAlign = TextAlign.End,
-                            modifier = Modifier.widthIn(max = 128.dp),
+                            modifier = Modifier.settingsValueWidth(),
                         )
                     }
                 }
@@ -1396,3 +1393,12 @@ internal fun connectedShape(
     bottomStart = if (last) outer else inner,
     bottomEnd = if (last) outer else inner,
 )
+
+// Value labels are measured before the weighted title, so cap them to a share of the row to keep titles readable at high density.
+private fun Modifier.settingsValueWidth() =
+    layout { measurable, constraints ->
+        val cap = 128.dp.roundToPx()
+        val maxWidth = if (constraints.hasBoundedWidth) minOf(cap, (constraints.maxWidth * 0.4f).toInt()) else cap
+        val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = maxWidth))
+        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }

@@ -279,7 +279,9 @@ private fun installGlobalShortcutDispatcher(
                 if (event is MouseEvent && event.id == MouseEvent.MOUSE_PRESSED && event.button == MouseEvent.BUTTON1) {
                     keyFocus.keyboardNavigation = false
                 }
-                if (event is MouseEvent) {
+                // AWT's LightweightDispatcher assumes every drag has a component, but tray icons don't.
+                if (event is MouseEvent && event.id == MouseEvent.MOUSE_DRAGGED && event.component?.isShowing != true) return
+                if (event is MouseEvent && event.component != null) {
                     val scrollEvent = desktopScrollEvent(event, toolkit.javaClass.name) ?: return
                     if (scrollEvent !== event) {
                         super.dispatchEvent(scrollEvent)
@@ -431,7 +433,7 @@ private fun isPlaybackModalActive(): Boolean {
     return window is Dialog || window?.type == Window.Type.POPUP || UiState.showFloatingSearch || UiState.showShortcutsDialog ||
         UiState.showSignIn || UiState.showSwitchChannel || UiState.showTokenLogin || UiState.showLogViewer ||
         (UiState.showDeviceConnectPanel && UiState.isDeviceConnectPanelModal) || PlayerState.showAddToPlaylistSong != null ||
-        PlayerState.showPlayerError
+        PlayerState.showPlayerError || PlayerState.showContinuePlaybackPrompt
 }
 
 private fun isPrimaryModifier(
@@ -870,7 +872,8 @@ private fun isComposeModalActive(): Boolean =
         UiState.showLyricsSettings ||
         UiState.showPrivacySettings ||
         PlayerState.showAddToPlaylistSong != null ||
-        PlayerState.showPlayerError
+        PlayerState.showPlayerError ||
+        PlayerState.showContinuePlaybackPrompt
 
 internal fun isVolumeDecreaseShortcut(keyCode: ShortcutKeyCode): Boolean =
     keyCodeMatches(keyCode, Key.Minus, AwtKeyEvent.VK_MINUS) ||

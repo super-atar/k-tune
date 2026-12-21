@@ -12,11 +12,13 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import coil3.BitmapImage
@@ -26,6 +28,7 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamiccolor.ColorSpec
+import com.materialkolor.hct.Hct
 import com.materialkolor.material3.dynamicColorScheme
 import com.materialkolor.score.Score
 import com.metrolist.shared.settings.Settings
@@ -38,6 +41,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 val DefaultThemeColor = Color(0xFF6750A4)
+
+val LocalPlayerDarkThemeColorScheme = staticCompositionLocalOf<ColorScheme?> { null }
 
 // Official material-color-utilities Score fallback (Google Blue), used when the artwork has no usable colour.
 val ArtworkFallbackSeedColor = Color(0xFF4285F4)
@@ -85,10 +90,13 @@ fun MetrolistTheme(
     seedColor: Color = DefaultThemeColor,
     darkTheme: Boolean = false,
     pureBlack: Boolean = false,
+    seedFromArtwork: Boolean = false,
     colorScheme: ColorScheme? = null,
+    playerDarkColorScheme: ColorScheme? = null,
     content: @Composable () -> Unit,
 ) {
-    val baseColorScheme = colorScheme ?: rememberDynamicColorScheme(seedColor, darkTheme)
+    val baseColorScheme = colorScheme ?: rememberDynamicColorScheme(seedColor, darkTheme, seedFromArtwork)
+    val darkPlayerColorScheme = playerDarkColorScheme ?: rememberDynamicColorScheme(seedColor, true, seedFromArtwork)
 
     val colorScheme =
         remember(baseColorScheme, pureBlack, darkTheme) {
@@ -102,14 +110,16 @@ fun MetrolistTheme(
     val motionScheme = remember { MotionScheme.expressive() }
     val animatedColorScheme = animateColorScheme(colorScheme, motionScheme)
 
-    IosAppearanceProvider {
-        MaterialExpressiveTheme(
-            colorScheme = animatedColorScheme,
-            typography = MetrolistTypography(),
-            shapes = MetrolistShapes,
-            motionScheme = motionScheme,
-            content = { MetrolistHapticsProvider(content) },
-        )
+    CompositionLocalProvider(LocalPlayerDarkThemeColorScheme provides darkPlayerColorScheme) {
+        IosAppearanceProvider {
+            MaterialExpressiveTheme(
+                colorScheme = animatedColorScheme,
+                typography = MetrolistTypography(),
+                shapes = MetrolistShapes,
+                motionScheme = motionScheme,
+                content = { MetrolistHapticsProvider(content) },
+            )
+        }
     }
 }
 
@@ -117,10 +127,11 @@ fun MetrolistTheme(
 fun rememberDynamicColorScheme(
     seedColor: Color,
     isDark: Boolean,
+    seedFromArtwork: Boolean = false,
 ): ColorScheme {
     val paletteStyle = Settings.shared.themePaletteStyle
-    return remember(seedColor, isDark, paletteStyle) {
-        themeColorScheme(seedColor, isDark, paletteStyle)
+    return remember(seedColor, isDark, paletteStyle, seedFromArtwork) {
+        themeColorScheme(seedColor, isDark, paletteStyle, seedFromArtwork = seedFromArtwork)
     }
 }
 
@@ -129,35 +140,85 @@ fun themeColorScheme(
     isDark: Boolean,
     paletteStyle: ThemePaletteStyle,
     contrastLevel: Double = 0.0,
+    seedFromArtwork: Boolean = false,
 ): ColorScheme {
     val seed = if (seedColor.isOpaqueAndFinite()) seedColor else seedColor.copy(alpha = 1f).takeIf { it.isOpaqueAndFinite() }
     val contrast = contrastLevel.takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 0.0
-    val scheme = generatedColorScheme(seed ?: DefaultThemeColor, isDark, paletteStyle, contrast)
+    val style = resolvePaletteStyle(paletteStyle, seed ?: DefaultThemeColor, seedFromArtwork)
+    val scheme = generatedColorScheme(seed ?: DefaultThemeColor, isDark, style, contrast)
     if (seed == DefaultThemeColor || scheme.isLegible(isDark)) return scheme
     Logger.w("Theme", "Generated $paletteStyle palette is illegible; using the default seed")
-    return generatedColorScheme(DefaultThemeColor, isDark, paletteStyle, contrast)
+    return generatedColorScheme(DefaultThemeColor, isDark, style, contrast)
 }
+
+fun resolvePaletteStyle(
+    paletteStyle: ThemePaletteStyle,
+    seedColor: Color,
+    seedFromArtwork: Boolean,
+): PaletteStyle =
+    when (paletteStyle) {
+        ThemePaletteStyle.TONAL_SPOT -> {
+            PaletteStyle.TonalSpot
+        }
+
+        ThemePaletteStyle.VIBRANT -> {
+            PaletteStyle.Vibrant
+        }
+
+        ThemePaletteStyle.EXPRESSIVE -> {
+            PaletteStyle.Expressive
+        }
+
+        ThemePaletteStyle.RAINBOW -> {
+            PaletteStyle.Rainbow
+        }
+
+        ThemePaletteStyle.FRUIT_SALAD -> {
+            PaletteStyle.FruitSalad
+        }
+
+        ThemePaletteStyle.MONOCHROME -> {
+            PaletteStyle.Monochrome
+        }
+
+        ThemePaletteStyle.NEUTRAL -> {
+            PaletteStyle.Neutral
+        }
+
+        ThemePaletteStyle.CONTENT -> {
+            PaletteStyle.Content
+        }
+
+        ThemePaletteStyle.DYNAMIC -> {
+            if (seedFromArtwork) dynamicArtworkPaletteStyle(seedColor) else PaletteStyle.TonalSpot
+        }
+    }
+
+private fun dynamicArtworkPaletteStyle(seedColor: Color): PaletteStyle {
+    if (seedColor == ArtworkFallbackSeedColor) return PaletteStyle.Monochrome
+    val chroma = Hct.fromInt(seedColor.toArgb()).chroma
+    return when {
+        chroma < 24.0 -> PaletteStyle.Neutral
+        chroma < 48.0 -> PaletteStyle.TonalSpot
+        else -> PaletteStyle.Vibrant
+    }
+}
+
+fun shouldUseSystemDynamicColors(
+    paletteStyle: ThemePaletteStyle,
+    seedColor: Color,
+): Boolean = resolvePaletteStyle(paletteStyle, seedColor, seedFromArtwork = false) == PaletteStyle.TonalSpot
 
 private fun generatedColorScheme(
     seedColor: Color,
     isDark: Boolean,
-    paletteStyle: ThemePaletteStyle,
+    style: PaletteStyle,
     contrastLevel: Double,
 ): ColorScheme =
     dynamicColorScheme(
         seedColor = seedColor,
         isDark = isDark,
-        style =
-            when (paletteStyle) {
-                ThemePaletteStyle.TONAL_SPOT -> PaletteStyle.TonalSpot
-                ThemePaletteStyle.VIBRANT -> PaletteStyle.Vibrant
-                ThemePaletteStyle.EXPRESSIVE -> PaletteStyle.Expressive
-                ThemePaletteStyle.RAINBOW -> PaletteStyle.Rainbow
-                ThemePaletteStyle.FRUIT_SALAD -> PaletteStyle.FruitSalad
-                ThemePaletteStyle.MONOCHROME -> PaletteStyle.Monochrome
-                ThemePaletteStyle.NEUTRAL -> PaletteStyle.Neutral
-                ThemePaletteStyle.CONTENT -> PaletteStyle.Content
-            },
+        style = style,
         contrastLevel = contrastLevel,
         specVersion = ColorSpec.SpecVersion.SPEC_2025,
     )
@@ -210,13 +271,29 @@ fun selectArtworkSeedColor(
     if (width <= 0 || height <= 0) return DefaultThemeColor
     val sampleWidth = minOf(width, 128)
     val sampleHeight = minOf(height, 128)
-    val pixels =
-        IntArray(sampleWidth * sampleHeight) { index ->
-            pixelAt((index % sampleWidth) * width / sampleWidth, (index / sampleWidth) * height / sampleHeight)
-        }.filter { it ushr 24 >= 128 }
-    if (pixels.isEmpty()) return ArtworkFallbackSeedColor
+    val sampleCount = sampleWidth * sampleHeight
     // The sample is bounded; keep its exact colors so sparse accents are not merged into neutrals.
-    val colors = pixels.groupingBy { it or 0xFF000000.toInt() }.eachCount()
+    // Counted in primitive arrays in first-seen order, so Score sees the same map without boxing every pixel.
+    val keys = IntArray(sampleCount)
+    val counts = IntArray(sampleCount)
+    val mask = ((sampleCount * 2 - 1).takeHighestOneBit() shl 1) - 1
+    val slots = IntArray(mask + 1) { -1 }
+    var unique = 0
+    for (index in 0 until sampleCount) {
+        val pixel = pixelAt((index % sampleWidth) * width / sampleWidth, (index / sampleWidth) * height / sampleHeight)
+        if (pixel ushr 24 < 128) continue
+        val color = pixel or 0xFF000000.toInt()
+        var slot = (color * -0x61c88647) ushr 8 and mask
+        while (slots[slot] >= 0 && keys[slots[slot]] != color) slot = (slot + 1) and mask
+        if (slots[slot] < 0) {
+            slots[slot] = unique
+            keys[unique++] = color
+        }
+        counts[slots[slot]]++
+    }
+    if (unique == 0) return ArtworkFallbackSeedColor
+    val colors = LinkedHashMap<Int, Int>(unique * 2)
+    for (i in 0 until unique) colors[keys[i]] = counts[i]
     return Color(Score.score(colors, fallbackColorArgb = ArtworkFallbackSeedColor.toArgb()).first())
 }
 

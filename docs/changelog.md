@@ -1,3 +1,58 @@
+---v14.2.0
+# Android Auto, rebuilt
+Search, a queue and openable pinned playlists in the car. Playback also starts faster and uses less battery.
+
+## Highlights
+- Android Auto search, queue and new car screens (@nyxiereal @Ugoyo @IdanHo @FireLion137)
+- Redesigned Windows installer built with WinUI 3, for x64 and ARM64 (@nyxiereal)
+- Faster playback start, lower battery use and whole-song caching on by default (@nyxiereal @toohiggh)
+- iOS gets casting, Device Connect, every widget and iPhone Duo layouts (@nyxiereal @hehbveh @bryan08tw)
+- Redesigned artist header, sleep timer and predictive back (@applxcake @nyxiereal @mayuur-naik)
+
+## New features
+- Downloaded and liked filters and new sort options in Library (@nyxiereal @mostafaalagamy)
+- Sonosphere and teal.fm scrobbling (@nyxiereal)
+- Opt-in API and MCP server to control Metrolist from other apps (@noelpatata)
+- AI song detection also uses YouTube Music's AI-generated label (@nyxiereal)
+- Neural app icons and an icon picker (@mostafaalagamy @toohiggh)
+- Like button in place of Previous in Android media controls (@PrinceG16)
+- Crossfade switches songs as the next one fades in (@hehbveh)
+- Desktop Classic player layout and a resizable miniplayer with volume (@nyxiereal @7heMech @MolexAlex)
+
+## Fixes
+- Android audio no longer stalls, and plays in the background on Android 17 (@nyxiereal)
+- Cast, DLNA and Sonos playback work again (@nyxiereal @RubeldiRubelda)
+- More reliable downloads, lyrics sync and Discord Rich Presence (@nyxiereal @sahuadarsh0 @hilmoo)
+
+New contributors: @bryan08tw (#5394), @ifritov-dev (#5682), @FreezWRLD (#5696), @RubeldiRubelda (#5777), @MolexAlex (#5781), @SyberHexen (#5796), @WillyJL (#5877), @shplack (#5902), @PrinceG16 (#5903), @alejandrovegab (#5924), @SnowSzn (#5951), @aph11 (#5963), @Cap-Rehan (#6033), @IdanHo (#6073), @malev1994 (#6128), @mumtazka (#6134), @7heMech (#6148), @Ugoyo (#6150) and @4LPH7 (#6213)
+
+Full changelog: https://github.com/MetrolistGroup/Metrolist/compare/v14.1.0...v14.2.0
+
+---v14.1.0
+# Metrolist Wrapped is here
+Share your Wrapped recaps on [Discord](https://dsc.gg/metrolist) or [r/metrolist](https://www.reddit.com/r/metrolist/).
+
+## Highlights
+- Metrolist Wrapped recaps your year with shareable cards (@nyxiereal @toohiggh @mostafaalagamy)
+- Desktop apps launch much faster, use less CPU and memory and gain portable mode (@nyxiereal)
+- Better layouts across screens, album-colored default themes and redesigned Android widgets (@nyxiereal @l6t9)
+- iOS gets music videos, animated covers, a widget, Siri recognition and backup import (@kairosci @nyxiereal)
+
+## New features
+- Scheduled backups and Last.fm plays in Statistics (@kairosci @nyxiereal)
+- Word-by-word lyrics, Kilo AI translation and desktop miniplayer lyrics (@nyxiereal @alfa-reza @hilmoo)
+- Auto-resume on launch, full-song caching and root or Shizuku updates (@ImMALWARE @M3RT1N99 @nyxiereal)
+- Playlist song suggestions, story share cards and updated app icons (@alfa-reza @kairosci @nyxiereal)
+
+## Fixes
+- Sped up Android startup and repaired YouTube sync (@nyxiereal @mostafaalagamy @Nerzouille @sahuadarsh0)
+- Fixed Android audio, equalizer, Bluetooth and watch controls (@nyxiereal @rylydou @adrielGGmotion)
+- Resolved Linux, macOS, download, casting, Listen Together and iOS bugs (@nyxiereal @mayuur-naik @hehbveh @kairosci @adrielGGmotion)
+
+New contributors: @rylydou (#5113), @Revilo0509 (#5050), @ibrahim-iqbal (#5043), @alfa-reza (#4869), @noelpatata (#4813), @isyanpcr (#4923), @sahuadarsh0 (#5297), @M3RT1N99 (#5179), @Maseeek (#5197), @Ziyadisalive (#5334), @BadCmdName (#5363), @NumanLUAU (#5417), @hehbveh (#5440), @MetaPixxl (#5435), @toohiggh (#5431), @hilmoo (#5386), @xonha (#5464), @rifatno1 (#5536), @ImMALWARE (#5519), @En-drip (#5532), @ItsDeadlyProgrammer (#5525), @SDRRAUT (#5493), @SledgeSune (#5512), @SachinD6 (#5554), @Nerzouille (#5413) and @Massi03dev (#5192)
+
+Full changelog: https://github.com/MetrolistGroup/Metrolist/compare/v14.0.1...v14.1.0
+
 ---v14.0.1
 # Fixes after 14.0.0
 Metrolist 14.0.1 fixes upgrades from 13.x, playback and desktop stability, and brings back several 13.x features.
@@ -42,7 +97,7 @@ Full changelog: https://github.com/MetrolistGroup/Metrolist/commits/v14.0.1
 
 ---v14.0.0
 # First public multiplatform release
-Metrolist 14.0.0 replaces the standalone Android app with Metrolist-KMP.
+Metrolist 14.0.0 replaces the standalone Android app and adds desktop and iOS support.
 
 ## Highlights
 - Added Windows portable ZIPs and an x64 installer, macOS DMGs, and Linux AppImages, with x64 and ARM64 desktop builds (@l6t9 @nyxiereal @applxcake)
@@ -67,7 +122,7 @@ Metrolist 14.0.0 replaces the standalone Android app with Metrolist-KMP.
 - Casting on Android and desktop supports Google Cast without Google Play Services, FCast, DLNA and Sonos (@nyxiereal @ibratabian17)
 - Listen Together rooms now work across Android, desktop and iOS (@nyxiereal)
 - Android suspends paused-player timers and limits Cast discovery to the foreground device picker (@nyxiereal)
-- Removed LyricsPlus and Zemer lyrics providers; music alarms are not included
+- Removed two retired lyrics providers; music alarms are not included
 
 ## Fixes
 - Corrected crossfade gain with silence skipping and volume normalization (@kairosci @nyxiereal)
@@ -82,8 +137,8 @@ Metrolist 14.0.0 replaces the standalone Android app with Metrolist-KMP.
 Full changelog: https://github.com/MetrolistGroup/Metrolist/commits/v14.0.0
 
 ---v13.7.0
-# KMP status update
-Metrolist-KMP remains in alpha. To try it, join our Discord and donate at least $1 to support development.
+# Multiplatform status update
+The multiplatform app remains in alpha. To try it, join our Discord and donate at least $1 to support development.
 
 ## Highlights
 - Migrated networking to InnerTubeX with automatic client fallback (@nyxiereal)
@@ -94,9 +149,9 @@ Metrolist-KMP remains in alpha. To try it, join our Discord and donate at least 
 
 ## New features
 - Choose whether songs are added to the start or end of playlists (@nyxiereal)
-- Added Zemer lyrics for Jewish music (@alltechdev)
+- Added lyrics for Jewish music (@alltechdev)
 - Added detailed, copyable playback error reports (@nyxiereal)
-- Added a unified update prompt for standalone and KMP releases (@nyxiereal)
+- Added a unified update prompt for standalone Android and multiplatform releases (@nyxiereal)
 - Added Inception AI models and improved lyric translation output (@nyxiereal)
 - Restored universal x86 and x86_64 support (@nyxiereal)
 
@@ -118,8 +173,8 @@ Full changelog: https://github.com/MetrolistGroup/Metrolist/compare/v13.6.3...v1
 This hotfix repairs lyrics and the media controller.
 
 ---v13.6.2
-# KMP development
-We are fixing the remaining bugs in Metrolist KMP and preparing for release. It is still at least a couple of weeks away.
+# Multiplatform development
+We are fixing the remaining bugs in the multiplatform app and preparing for release. It is still at least a couple of weeks away.
 
 # Major changes
 - Fixed playback issues caused by changes that also broke official apps (@nyxiereal)
@@ -127,7 +182,7 @@ We are fixing the remaining bugs in Metrolist KMP and preparing for release. It 
 - Improved automatic player configuration updates for future YouTube changes (@mostafaalagamy @nyxiereal)
 
 ## Notable new features
-- Added handling for KMP updates and migrations (@nyxiereal)
+- Added support for updates and migration to the multiplatform app (@nyxiereal)
 
 ## Other improvements
 - Improved Android Auto voice search matching and radio queue generation (@FireLion137)
@@ -148,7 +203,7 @@ We are fixing the remaining bugs in Metrolist KMP and preparing for release. It 
 Full changelog: https://github.com/MetrolistGroup/Metrolist/compare/v13.6.1...v13.6.2
 
 ---v13.6.1
-# KMP development
+# Multiplatform development
 We aim to release the Kotlin Multiplatform version of Metrolist within the next month. Until then, the current app remains in maintenance mode and receives bug fixes and minor improvements.
 
 # Major changes

@@ -17,6 +17,8 @@ import com.metrolist.innertubex.InnerTubeHttpException
 import com.metrolist.shared.api.PlaylistNotFoundException
 import com.metrolist.shared.api.YouTubeRepository
 import com.metrolist.shared.api.playlistSongs
+import com.metrolist.shared.auth.isDelegationInstallationOf
+import com.metrolist.shared.auth.isVisitorPublicationOf
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.emptyHistoryPlaylist
 import com.metrolist.shared.db.entities.toPlaylistItem
@@ -55,6 +57,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -415,7 +418,13 @@ object PlaylistAlbumState {
         val session = GlobalYouTube.innerTube.sessionSnapshot()
         AppState.scope.launch {
             val album = withContext(Dispatchers.IO) { GlobalYouTubeRepository.instance.resolveSongAlbum(song) }
-            if (GlobalYouTube.innerTube.sessionSnapshot() != session || PlayerState.currentTrack?.id != song.id) return@launch
+            currentCoroutineContext().ensureActive()
+            val current = GlobalYouTube.innerTube.sessionSnapshot()
+            if ((current != session && !current.isDelegationInstallationOf(session) && !current.isVisitorPublicationOf(session)) ||
+                PlayerState.currentTrack?.id != song.id
+            ) {
+                return@launch
+            }
             val id = album?.id
             if (id == null) {
                 AppState.snackbarHostState.showSnackbar(getString(Res.string.error_occurred))
@@ -434,7 +443,18 @@ object PlaylistAlbumState {
         if (addToHistory) DesktopNavigation.navigate(Screen.Album(id, artworkSource = artworkSource))
         PlayerState.exitExpanded()
         selectedAlbumId = id
-        val session = GlobalYouTube.innerTube.sessionSnapshot()
+        var session = GlobalYouTube.innerTube.sessionSnapshot()
+
+        fun retainSession(): Boolean {
+            val current = GlobalYouTube.innerTube.sessionSnapshot()
+            if (selectedAlbumId != id ||
+                (current != session && !current.isDelegationInstallationOf(session) && !current.isVisitorPublicationOf(session))
+            ) {
+                return false
+            }
+            session = current
+            return true
+        }
         albumSession = null
         albumPageData = null
         unfilteredAlbumPageData = null
@@ -448,29 +468,29 @@ object PlaylistAlbumState {
             AppState.scope.launch {
                 var firstPage: AlbumPage? = null
                 try {
-                    val result =
-                        withContext(Dispatchers.IO) {
-                            GlobalYouTubeRepository.instance.getAlbum(id, loadAllPages = false, applyContentFilters = false)
-                        }
-                    if (selectedAlbumId != id || GlobalYouTube.innerTube.sessionSnapshot() != session) return@launch
-                    albumLoadFailed = result == null
-                    firstPage = result
-                    val cursor = result?.playlistPage
-                    val page =
-                        if (cursor?.hasMore == true) {
-                            val complete =
-                                withContext(Dispatchers.IO) {
-                                    GlobalYouTubeRepository.instance.completePlaylistPage(cursor, applyContentFilters = false)
+                    GlobalYouTubeRepository.instance
+                        .getAlbumPages(id, loadAllPages = false, applyContentFilters = false)
+                        .collect { result ->
+                            if (!retainSession()) return@collect
+                            firstPage = result
+                            val cursor = result.playlistPage
+                            val page =
+                                if (cursor?.hasMore == true) {
+                                    val complete =
+                                        withContext(Dispatchers.IO) {
+                                            GlobalYouTubeRepository.instance.completePlaylistPage(cursor, applyContentFilters = false)
+                                        }
+                                    result.copy(songs = complete.songs, playlistPage = complete)
+                                } else {
+                                    result
                                 }
-                            result.copy(songs = complete.songs, playlistPage = complete)
-                        } else {
-                            result
+                            if (retainSession()) {
+                                unfilteredAlbumPageData = page
+                                albumSession = session
+                                albumPageData = BlockedContent.filterAlbumPage(page)
+                                isAlbumLoading = false
+                            }
                         }
-                    if (selectedAlbumId == id && GlobalYouTube.innerTube.sessionSnapshot() == session) {
-                        unfilteredAlbumPageData = page
-                        albumSession = session
-                        albumPageData = page?.let(BlockedContent::filterAlbumPage)
-                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (error: Exception) {
@@ -479,7 +499,7 @@ object PlaylistAlbumState {
                         "Album browse id=$id continuation=${firstPage != null} " +
                             "status=${(error as? InnerTubeHttpException)?.status?.value} type=${error::class.simpleName}",
                     )
-                    if (selectedAlbumId == id && GlobalYouTube.innerTube.sessionSnapshot() == session) {
+                    if (retainSession()) {
                         albumLoadFailed = true
                         unfilteredAlbumPageData = firstPage
                         albumSession = session
@@ -609,14 +629,17 @@ object PlaylistAlbumState {
         }
     }
 
-    fun removeSelectedPlaylistCover(onResult: (Result<String?>) -> Unit) {
+    fun removeSelectedPlaylistCover(
+        removeFromYouTube: Boolean,
+        onResult: (Result<String?>) -> Unit,
+    ) {
         val id =
             selectedPlaylistId
                 ?: return onResult(Result.failure(IllegalStateException("Playlist is unavailable")))
         AppState.scope.launch {
             val result =
                 withContext(Dispatchers.IO) {
-                    removeStoredPlaylistCover(database, GlobalYouTubeRepository.instance, id)
+                    removeStoredPlaylistCover(database, GlobalYouTubeRepository.instance, id, removeFromYouTube = removeFromYouTube)
                 }
             if (result.isSuccess) {
                 fetchPlaylistData(id, addToHistory = false)
@@ -765,6 +788,24 @@ object PlaylistAlbumState {
         }
     }
 
+    suspend fun getPlaylistSuggestions(): YouTubeRepository.PlaylistSuggestions? {
+        val id = selectedPlaylistId ?: return null
+        return withContext(Dispatchers.IO) {
+            val remoteId =
+                database.dao().findPlaylistEntity(id)?.browseId
+                    ?: id.takeUnless { it.startsWith("LP") }
+                    ?: return@withContext null
+            try {
+                GlobalYouTubeRepository.instance.getPlaylistSuggestions(remoteId)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                YtLogger.e("PlaylistSuggestions", "Playlist suggestions failed type=${error::class.simpleName}")
+                null
+            }
+        }
+    }
+
     fun addSong(
         song: SongItem,
         allowDuplicate: Boolean,
@@ -774,11 +815,12 @@ object PlaylistAlbumState {
             selectedPlaylistId
                 ?: return onResult(Result.failure(IllegalStateException("Playlist is unavailable")))
         AppState.scope.launch {
+            var stored = false
             val result =
                 try {
                     withContext(Dispatchers.IO) {
-                        val entity = database.dao().findPlaylistEntity(playlistId)
-                        if (entity != null || playlistId.startsWith("LP")) {
+                        stored = database.dao().findPlaylistEntity(playlistId) != null || playlistId.startsWith("LP")
+                        if (stored) {
                             addSongToStoredPlaylist(database, GlobalYouTubeRepository.instance, playlistId, song, allowDuplicate)
                         } else {
                             GlobalYouTubeRepository.instance.addToPlaylist(playlistId, song.id, allowDuplicate = allowDuplicate)
@@ -790,20 +832,29 @@ object PlaylistAlbumState {
                     Result.failure(e)
                 }
             if (result.isSuccess && selectedPlaylistId == playlistId) {
-                fetchPlaylistData(playlistId, pendingPlaylistThumbnail, addToHistory = false, forceRefresh = true)
+                fetchPlaylistData(playlistId, pendingPlaylistThumbnail, addToHistory = false, forceRefresh = !stored)
             }
             onResult(result)
         }
     }
 
     fun playAlbum(albumId: String) {
+        val generation = PlayerState.reserveExplicitPlaybackGeneration()
+        val replacementGeneration = PlayerState.playbackReplacementGeneration
         AppState.scope.launch(Dispatchers.IO) {
             try {
                 val albumPage = GlobalYouTubeRepository.instance.getAlbum(albumId)
                 val songs = albumPage?.songs ?: emptyList()
                 if (songs.isNotEmpty()) {
                     withContext(Dispatchers.Main) {
-                        PlayerState.playTrack(songs.first(), songs)
+                        if (generation == PlayerState.explicitPlaybackGeneration) {
+                            PlayerState.playTrack(
+                                songs.first(),
+                                songs,
+                                advanceGeneration = false,
+                                expectedReplacementGeneration = replacementGeneration,
+                            )
+                        }
                     }
                 }
             } catch (e: Exception) {

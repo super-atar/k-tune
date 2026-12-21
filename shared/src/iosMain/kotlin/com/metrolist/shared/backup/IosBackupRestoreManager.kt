@@ -1,5 +1,6 @@
 package com.metrolist.shared.backup
 
+import androidx.room3.Room
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.metrolist.shared.db.DATABASE_VERSION
@@ -150,6 +151,9 @@ class IosBackupRestoreManager(
             val staging = stagingPath.toPath()
             val fs = FileSystem.SYSTEM
             try {
+                fs.read(sourcePath.toPath()) { readBitChordBackupOrNull() }?.let {
+                    return@withContext Result.success(database.importForeignLibrary(it))
+                }
                 fs.createDirectories(staging)
                 val (sourceSize, header) =
                     fileSeekableSource(sourcePath).use { source ->
@@ -242,7 +246,7 @@ class IosBackupRestoreManager(
                     databases.firstNotNullOfOrNull { candidate ->
                         runCatching {
                             BundledSQLiteDriver().open(candidate).use { connection ->
-                                connection.takeIf { it.detectForeignLibraryFamily() != null }?.readForeignLibrary()
+                                connection.readForeignLibraryOrNull()
                             }
                         }.getOrNull()
                     } ?: throw UnsupportedForeignLibraryException()
@@ -260,7 +264,7 @@ class IosBackupRestoreManager(
             } catch (error: Exception) {
                 Result.failure(error)
             } finally {
-                runCatching { fs.deleteRecursively(staging, mustExist = false) }
+                val _ = runCatching { fs.deleteRecursively(staging, mustExist = false) }
             }
         }
 
@@ -271,7 +275,6 @@ class IosBackupRestoreManager(
         try {
             val library =
                 BundledSQLiteDriver().open(path).use { connection ->
-                    if (connection.detectForeignLibraryFamily() == null) throw UnsupportedForeignLibraryException()
                     connection.readForeignLibrary()
                 }
             Result.success(database.importForeignLibrary(library))
@@ -555,6 +558,7 @@ class IosBackupRestoreManager(
         manifest: BackupManifest?,
     ) {
         withConnection(path, ::validateBackupDatabaseIntegrity)
+        withConnection(path, ::validateBackupDatabaseTriggers)
         val version = databaseVersion(path)
         check(version > 0) { "Backup database version is missing or invalid" }
         requireSupportedBackupDatabaseVersion(version, DATABASE_VERSION)
@@ -562,29 +566,16 @@ class IosBackupRestoreManager(
         if (shouldConvertRestoredDatabase(version, databaseIdentityHash(path), DATABASE_VERSION, databaseIdentityHash(databasePath))) {
             convertLegacyDatabase(path, version)
         }
-        val migrated = getIosDatabaseBuilder(path).build()
-        try {
-            migrated.dao().eventCount().first()
-        } finally {
-            migrated.close()
-        }
-        check(databaseVersion(path) == DATABASE_VERSION) { "Backup database migration failed" }
-        validateDatabaseIntegrity(path)
         validateRoomSchema(path)
+        withConnection(path, ::invalidateRestoredDataRepairs)
     }
 
     private suspend fun validateRoomSchema(path: String) {
         val referencePath = temporaryPath("schema-reference")
         val fileManager = NSFileManager.defaultManager
         try {
-            val reference = getIosDatabaseBuilder(referencePath).build()
-            try {
-                reference.dao().eventCount().first()
-            } finally {
-                reference.close()
-            }
-            withConnection(referencePath) { expected ->
-                withConnection(path) { actual -> validateBackupRoomSchema(expected, actual) }
+            validateAndMigrateBackupDatabase(path, referencePath, BundledSQLiteDriver()) { databasePath ->
+                Room.databaseBuilder<MusicDatabase>(name = databasePath)
             }
         } finally {
             listOf(referencePath, "$referencePath-wal", "$referencePath-shm").forEach {

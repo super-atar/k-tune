@@ -1,6 +1,27 @@
 {
   "reflection": [
     {
+      "type": "com.metrolist.shared.playback.ffmpeg.PipeWireLibrary",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": {
+        "proxy": [
+          "com.metrolist.shared.playback.ffmpeg.PipeWireLibrary"
+        ]
+      }
+    },
+    {
+      "type": "com.metrolist.shared.playback.ffmpeg.PipeWireStateCallback",
+      "jniAccessible": true,
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.metrolist.shared.playback.ffmpeg.PipeWireDrainedCallback",
+      "jniAccessible": true,
+      "allDeclaredMethods": true
+    },
+    {
       "type": "com.metrolist.desktop.input.LinuxPhysicalKeyCapture$callback$1",
       "methods": [
         {
@@ -131,6 +152,13 @@
       "allDeclaredConstructors": true
     },
     {
+      "type": "com.metrolist.shared.settings.LinuxSecretServiceWriter$BackendCallback",
+      "jniAccessible": true,
+      "allDeclaredFields": true,
+      "allDeclaredMethods": true,
+      "allDeclaredConstructors": true
+    },
+    {
       "type": "com.metrolist.desktop.web.GtkTask",
       "jniAccessible": true,
       "allDeclaredFields": true,
@@ -148,6 +176,20 @@
       "type": {
         "proxy": [
           "com.metrolist.desktop.utils.WaylandScale$LibC"
+        ]
+      }
+    },
+    {
+      "type": "com.metrolist.desktop.utils.WaylandScale$Gtk",
+      "jniAccessible": true,
+      "allDeclaredFields": true,
+      "allDeclaredMethods": true,
+      "allDeclaredConstructors": true
+    },
+    {
+      "type": {
+        "proxy": [
+          "com.metrolist.desktop.utils.WaylandScale$Gtk"
         ]
       }
     },
@@ -725,6 +767,15 @@
     {
       "module": "java.desktop",
       "glob": "javax/swing/plaf/metal/icons/ocean/*.gif"
+    },
+    {
+      "glob": "libpipewire-0.3.so.0"
+    },
+    {
+      "glob": "linux-x86-64/libpipewire-0.3.so.0"
+    },
+    {
+      "glob": "linux-aarch64/libpipewire-0.3.so.0"
     }
   ]
 }

@@ -5,17 +5,25 @@
 
 package com.metrolist.shared.settings
 
+import com.metrolist.shared.constants.DelegatedSessionDataSyncIdKey
+import com.metrolist.shared.constants.DelegatedSessionIdKey
 import com.metrolist.shared.constants.DiscordPendingAuthSessionKey
 import com.metrolist.shared.constants.LyricsOpenRouterOAuthKey
 import com.metrolist.shared.constants.LyricsOpenRouterOAuthSessionKey
+import com.metrolist.shared.constants.RemoteApiClientsKey
+import com.metrolist.shared.constants.SonosphereTokenKey
+import com.metrolist.shared.constants.TealAppPasswordKey
 import com.metrolist.shared.utils.LogBridge
 import com.metrolist.shared.utils.Logger
 import com.metrolist.shared.utils.OsUtil
+import com.metrolist.shared.utils.PortableMode
 import com.metrolist.shared.utils.XdgUtils
 import com.metrolist.shared.youtube.playback.PlaybackEventKind
 import com.metrolist.shared.youtube.playback.PlaybackEventLevel
 import com.metrolist.shared.youtube.playback.PlaybackEventLog
 import com.sun.jna.platform.win32.Crypt32Util
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -31,6 +39,7 @@ import java.util.Base64
 import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -38,7 +47,7 @@ import java.util.prefs.Preferences
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
-import com.russhwolf.settings.Settings as KmpSettings
+import com.russhwolf.settings.Settings as MultiplatformSettings
 
 private const val APP_DIR_NAME = "metrolist"
 private const val SETTINGS_FILE_NAME = "settings.properties"
@@ -52,7 +61,7 @@ private const val MAC_GCM_NONCE_BYTES = 12
 private val MAC_ENCRYPTED_FILE_MAGIC = byteArrayOf(0x4d, 0x4c, 0x53, 0x4b, 0x31)
 private const val LEGACY_PREFERENCES_MIGRATED = "desktopLegacyPreferencesMigrated"
 private const val LEGACY_SECRET_CLEANUP_V2 = "desktopLegacySecretCleanupV2"
-private const val AUTO_CACHE_DEFAULT_MIGRATION = "desktopAutoCacheDefaultDisabledV1"
+private const val AUTO_CACHE_DEFAULT_MIGRATION = "desktopAutoCacheDefaultEnabledV1"
 
 internal actual fun defaultMinimizeToTrayOnClose(): Boolean = OsUtil.isMac
 
@@ -64,10 +73,14 @@ private val secretKeys =
         "innerTubeCookie",
         "visitorData",
         "dataSyncId",
+        DelegatedSessionIdKey,
+        DelegatedSessionDataSyncIdKey,
         "innerTubeAuthUser",
         "lastFmSession",
         "spotifySession",
         "listenBrainzToken",
+        SonosphereTokenKey,
+        TealAppPasswordKey,
         "lyricsAiApiKey",
         "lyricsAiApiKeys",
         LyricsOpenRouterOAuthKey,
@@ -81,6 +94,7 @@ private val secretKeys =
         "discordRefreshToken",
         "listenTogetherDesktopSession",
         "deviceConnectPairedDevices",
+        RemoteApiClientsKey,
         "listenTogetherPairedRoomCode",
         "listenTogetherAutoJoinPairedRoom",
     )
@@ -97,7 +111,7 @@ fun flushDesktopSettings() {
     desktopSettings?.flush()
 }
 
-internal actual fun defaultKmpSettings(): KmpSettings {
+internal actual fun defaultMultiplatformSettings(): MultiplatformSettings {
     val configDir =
         File(XdgUtils.getXdgConfigHome(), APP_DIR_NAME).apply {
             mkdirs()
@@ -110,7 +124,15 @@ internal actual fun defaultKmpSettings(): KmpSettings {
         }
 
     val settingsFile = File(configDir, SETTINGS_FILE_NAME)
-    val secretsFile = File(stateDir, SECRETS_FILE_NAME)
+    // Fallback stores keep plaintext, and portable media may not enforce owner-only access, so portable copies keep secrets in the user's state.
+    val secretsFile =
+        PortableMode.id?.let { id ->
+            File(XdgUtils.getSystemXdgStateHome(), APP_DIR_NAME).run {
+                mkdirs()
+                restrictToOwner(this, true)
+                File(this, "secrets-portable-$id.properties")
+            }
+        } ?: File(stateDir, SECRETS_FILE_NAME)
 
     ensureFileExists(settingsFile)
 
@@ -148,12 +170,15 @@ internal actual fun defaultKmpSettings(): KmpSettings {
         secretStore = secretStore,
     ).also { settings ->
         desktopSettings = settings
-        Runtime.getRuntime().addShutdownHook(Thread({ settings.flush() }, "DesktopSettingsFlush"))
+        Runtime.getRuntime().addShutdownHook(Thread(settings::flushOnShutdown, "DesktopSettingsFlush"))
     }
 }
 
 fun recoverDesktopCredentials(): Boolean? =
     desktopSettings?.recoverSecrets { Settings.shared.finishPendingSecretMigrations() }.also { flushDesktopCredentialWarnings() }
+
+/** Returns false when no Linux keyring journal exists, so no later change can need recovery. */
+suspend fun awaitDesktopCredentialChanges(): Boolean = desktopSettings?.awaitPendingSecrets() ?: false
 
 private val pendingCredentialWarnings = ConcurrentLinkedQueue<String>()
 
@@ -220,7 +245,7 @@ internal class DesktopFileSettings(
     private val settingsFile: File,
     private val publicProperties: Properties,
     private var secretStore: SecretStore,
-) : KmpSettings,
+) : MultiplatformSettings,
     BatchSettings,
     FlushableSettings,
     DeferredSecretMigrationSettings {
@@ -372,6 +397,12 @@ internal class DesktopFileSettings(
         }
     }
 
+    internal suspend fun awaitPendingSecrets(): Boolean {
+        val linux = secretStore as? LinuxSecretServiceStore ?: return false
+        linux.awaitPendingChanges()
+        return true
+    }
+
     internal fun recoverSecrets(afterRecovery: () -> Unit = {}): Boolean? {
         val linux = secretStore as? LinuxSecretServiceStore
         if (linux != null) {
@@ -489,10 +520,23 @@ internal class DesktopFileSettings(
                 try {
                     persistPending()
                 } catch (e: Exception) {
-                    captureDesktopSettingsFailure(e)
-                    System.err.println("Failed to persist desktop settings (${e::class.simpleName})")
+                    reportWriteFailure(e)
                 }
             }, 250, TimeUnit.MILLISECONDS)
+    }
+
+    fun flushOnShutdown() {
+        try {
+            flush()
+        } catch (error: ExecutionException) {
+            val cause = error.cause as? IOException ?: throw error
+            reportWriteFailure(cause)
+        }
+    }
+
+    private fun reportWriteFailure(error: Exception) {
+        captureDesktopSettingsFailure(error)
+        System.err.println("Failed to persist desktop settings (${error::class.simpleName})")
     }
 
     override fun flush() {
@@ -542,6 +586,8 @@ private fun migrateLegacyPreferences(
     secretStore: SecretStore,
     settingsFile: File,
 ) {
+    // Global preferences belong to the installed copy; a portable copy must not import or clear its credentials.
+    if (PortableMode.directory != null) return
     val root = Preferences.userRoot()
     val legacyNodes =
         listOf(
@@ -580,7 +626,7 @@ private fun migrateLegacyPreferences(
 
         for (node in legacyNodes) {
             for (alias in legacySecretAliases.values.flatten()) {
-                runCatching { node.remove(alias) }
+                val _ = runCatching { node.remove(alias) }
             }
             run { node.flush() }
         }
@@ -598,7 +644,7 @@ private fun migrateLegacyPreferences(
     }
 
     if (!publicProperties.getProperty(AUTO_CACHE_DEFAULT_MIGRATION).toBoolean()) {
-        publicProperties.setProperty("songCacheEnabled", false.toString())
+        publicProperties.setProperty("songCacheEnabled", true.toString())
         publicProperties.setProperty(AUTO_CACHE_DEFAULT_MIGRATION, true.toString())
     }
 
@@ -715,6 +761,7 @@ internal class LinuxSecretServiceStore(
 
     private var pending = loadProperties(legacyFile)
     private var revision = 0L
+    private val pendingChanges = MutableStateFlow(true)
 
     @Volatile
     internal var isPending = true
@@ -730,6 +777,10 @@ internal class LinuxSecretServiceStore(
     }
 
     internal fun snapshot(): Map<String, String> = synchronized(lock) { properties.toMap() }
+
+    internal suspend fun awaitPendingChanges() {
+        pendingChanges.first { it }
+    }
 
     internal fun update(change: MutableMap<String, String>.() -> Unit) {
         synchronized(lock) {
@@ -773,6 +824,7 @@ internal class LinuxSecretServiceStore(
             properties.putAll(values)
             revision++
             needsSync = true
+            pendingChanges.value = true
         }
     }
 
@@ -838,6 +890,7 @@ internal class LinuxSecretServiceStore(
                             properties.putAll(recovered)
                             isPending = false
                             needsSync = false
+                            pendingChanges.value = false
                             committed = true
                         }
                     }
@@ -845,6 +898,8 @@ internal class LinuxSecretServiceStore(
                 true
             } catch (error: Exception) {
                 credentialWarning("Credential $operation failed type=${error.javaClass.simpleName}; retaining pending changes for retry")
+                // Keeps a failed cleanup on the retry backoff instead of an immediately satisfied change wait.
+                synchronized(lock) { needsSync = true }
                 false
             }
         }
@@ -884,7 +939,7 @@ internal class LinuxSecretServiceStore(
         lastLookupChars = output.length
         val text =
             when {
-                exit == 0 && output.isNotBlank() -> {
+                exit == 0 -> {
                     output
                 }
 
@@ -957,7 +1012,17 @@ internal class LinuxSecretServiceStore(
     private companion object {
         const val REMOVED_PREFIX = "__metrolist_removed__."
         const val CLEAR_KEY = "__metrolist_clear__"
-        val attributes = listOf("service", "com.metrolist.desktop", "schema", "metrolist-settings", "account", "desktop-secrets")
+
+        // Portable copies keep their own keyring entry so they never share sign-ins with an installed copy.
+        val attributes =
+            listOf(
+                "service",
+                "com.metrolist.desktop",
+                "schema",
+                "metrolist-settings",
+                "account",
+                PortableMode.id?.let { "desktop-secrets-portable-$it" } ?: "desktop-secrets",
+            )
     }
 }
 
@@ -987,16 +1052,22 @@ internal class MacOsKeychainSecretStore(
             }
         }
 
+        // The legacy entry belongs to the installed copy; a portable copy must not import or delete it.
+        val ownsLegacyEntry = PortableMode.directory == null
         val legacyPayload =
-            runSecurity(
-                "find-generic-password",
-                "-a",
-                "desktop-secrets",
-                "-s",
-                MAC_LEGACY_KEYCHAIN_SERVICE,
-                "-w",
-                allowMissing = true,
-            )
+            if (ownsLegacyEntry) {
+                runSecurity(
+                    "find-generic-password",
+                    "-a",
+                    "desktop-secrets",
+                    "-s",
+                    MAC_LEGACY_KEYCHAIN_SERVICE,
+                    "-w",
+                    allowMissing = true,
+                )
+            } else {
+                null
+            }
         if (!legacyPayload.isNullOrBlank()) {
             val legacy = Properties()
             parseKeychainPayload(legacyPayload).byteInputStream().use { legacy.load(it) }
@@ -1006,14 +1077,16 @@ internal class MacOsKeychainSecretStore(
 
         if (shouldMigrate) {
             flush()
-            runSecurity(
-                "delete-generic-password",
-                "-a",
-                "desktop-secrets",
-                "-s",
-                MAC_LEGACY_KEYCHAIN_SERVICE,
-                allowMissing = true,
-            )
+            if (ownsLegacyEntry) {
+                runSecurity(
+                    "delete-generic-password",
+                    "-a",
+                    "desktop-secrets",
+                    "-s",
+                    MAC_LEGACY_KEYCHAIN_SERVICE,
+                    allowMissing = true,
+                )
+            }
         }
     }
 

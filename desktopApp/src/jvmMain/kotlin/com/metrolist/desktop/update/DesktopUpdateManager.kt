@@ -52,6 +52,8 @@ object DesktopUpdateManager {
     @Volatile private var activeDownload: Call? = null
 
     data class RecoveryRelease(
+        val tag: String,
+        val installerDigest: String?,
         val version: String,
         val url: String,
         val inApp: Boolean,
@@ -65,6 +67,8 @@ object DesktopUpdateManager {
                 (findUpdate(releasesJson, BuildConfig.APP_VERSION) ?: newNightly(parseReleases(releasesJson), confirm = false))
                     ?.let {
                         RecoveryRelease(
+                            it.tagName,
+                            it.installer?.digest,
                             it.version,
                             it.url,
                             it.canInstall(isInstallable()),
@@ -137,25 +141,29 @@ object DesktopUpdateManager {
         activeDownload?.cancel()
     }
 
+    /**
+     * Installs the release under [tag]. The nightly tag is rebuilt in place, so a nightly needs [installerDigest] to
+     * bind the download to the installer that was offered.
+     */
     suspend fun downloadAndLaunch(
-        version: String,
+        tag: String,
+        installerDigest: String?,
         onLaunched: suspend () -> Unit = {},
     ): Result<Unit> =
         withContext(Dispatchers.IO) {
             mutableDownloadProgress.value = null
             runCatching {
                 if (OsUtil.isMac) {
-                    installOnMac(version, onLaunched)
+                    installOnMac(tag.removePrefix("v"), onLaunched)
                     return@runCatching
                 }
                 val root = checkNotNull(installationRoot()) { "K-tune installation was not found" }.root
-                val release = getRelease("$API_BASE/releases/tags/v$version")
+                val release = getRelease("$API_BASE/releases/tags/$tag")
                 val errorMsg = getString(Res.string.update_not_published_stable)
-                check(release.tagName == "v$version" && release.canInstall(registeredInstallation = true)) { errorMsg }
-                val asset =
-                    checkNotNull(release.installer) {
-                        "Release v$version does not contain ${release.installerAssetNames.first()}"
-                    }
+                check(release.tagName == tag && release.canInstall(registeredInstallation = true)) { errorMsg }
+                val asset = checkNotNull(release.installer) { "Release $tag does not contain an installer" }
+                check(installerDigest != null || !release.isNightly) { "The offered nightly installer has no digest" }
+                check(installerDigest == null || asset.digest == installerDigest) { "Release $tag changed after it was offered" }
                 check(asset.state == "uploaded") { "The update manager is not ready" }
                 check(asset.size in 1..MAX_MANAGER_BYTES) { "The update manager has an invalid size" }
                 val expectedDigest = parseGitHubSHA256(asset.digest)
@@ -340,7 +348,7 @@ data class GitHubDesktopRelease(
                 asset.state == "uploaded" &&
                     when {
                         OsUtil.isWindows -> asset.name.endsWith("-windows.zip")
-                        OsUtil.isMac -> asset.name.contains("-macos", ignoreCase = true)
+                        OsUtil.isMac -> asset.name.endsWith("-macos-${desktopArchitecture()}.dmg", ignoreCase = true)
                         else -> asset.name.endsWith("-linux-${desktopArchitecture()}.AppImage")
                     }
             }
@@ -362,7 +370,13 @@ data class GitHubDesktopRelease(
             ?: "https://github.com/super-atar/k-tune/releases/tag/$tagName"
 
     internal fun canInstall(registeredInstallation: Boolean): Boolean =
-        registeredInstallation && !draft && !prerelease && ReleaseVersion.parse(version)?.prerelease?.isEmpty() == true
+        registeredInstallation &&
+            !draft &&
+            if (isNightly) {
+                prerelease && installer?.digest != null
+            } else {
+                !prerelease && ReleaseVersion.parse(version)?.prerelease?.isEmpty() == true
+            }
 }
 
 @Serializable
@@ -432,6 +446,11 @@ internal fun desktopUpdateCheckIsDue(
     lastAttempt: Long,
     now: Long,
 ): Boolean = lastAttempt !in 1..now || now - lastAttempt >= 60 * 60 * 1_000L
+
+private const val NIGHTLY_WINDOWS_INSTALLER = "Metrolist-Installer-windows-x64.exe"
+
+// Each manager installs only its own architecture's portable ZIP, so updates keep the installed architecture.
+private fun windowsInstallerName(version: String): String = "metrolist-installer-windows-${desktopArchitecture()}-$version.exe"
 
 private fun desktopArchitecture(): String =
     when (System.getProperty("os.arch").lowercase()) {

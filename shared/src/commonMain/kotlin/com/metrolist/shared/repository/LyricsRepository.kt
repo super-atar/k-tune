@@ -73,11 +73,10 @@ import com.metrolist.shared.model.LyricsWithProvider as LyricsWithProviderModel
 internal const val LYRICS_PREVIEW_VIDEO_ID = "dQw4w9WgXcQ"
 internal const val LYRICS_PREVIEW_DURATION_MS = 213_000L
 private val VIDEO_SPECIFIC_LYRICS_PROVIDERS =
-    listOf(LyricsProvider.YOUTUBESUBTITLE, LyricsProvider.YOUTUBE, LyricsProvider.SIMPMUSIC)
+    listOf(LyricsProvider.YOUTUBESUBTITLE, LyricsProvider.YOUTUBE, LyricsProvider.SIMPMUSIC, LyricsProvider.LIMUSIC)
 
 // Keep saved lyrics from retired providers available offline.
-private fun isRetiredLyricsProvider(provider: String): Boolean =
-    provider.equals("LyricsPlus", ignoreCase = true) || provider.equals("Zemer", ignoreCase = true)
+private fun isRetiredLyricsProvider(provider: String): Boolean = LyricsProvider.retiredProviderName(provider) != null
 
 private fun configuredLyricsProviders(): List<LyricsProvider> =
     LyricsProvider.preferredProvidersForFetch(
@@ -161,7 +160,7 @@ private fun romanizedWordText(words: List<WordTimestamp>?): String? =
 
 internal fun hasCompleteRomanizedWords(entry: LyricsEntry): Boolean {
     val romanizedWords = entry.romanizedWords ?: return false
-    if (romanizedWordText(romanizedWords) == null || romanizedWords.any { it.text.isBlank() }) return false
+    if (romanizedWordText(romanizedWords) == null || romanizedWords.any { it.romanizationPending || it.text.isBlank() }) return false
     return entry.words?.let { romanizedWords.size >= it.size } ?: true
 }
 
@@ -200,27 +199,68 @@ internal fun needsDictionaryForAiAlignment(
 private fun mergeRomanizedWords(
     entry: LyricsEntry,
     generated: List<WordTimestamp>,
+    includesBacking: Boolean = false,
 ): List<WordTimestamp> {
     val existing = entry.romanizedWords ?: return generated
-    if (existing.size > generated.size) {
-        return if (hasCompleteRomanizedWords(entry)) existing else generated
+    if (existing.size > generated.size && hasCompleteRomanizedWords(entry)) {
+        return existing
     }
+
+    fun keep(word: WordTimestamp): Boolean =
+        word.text.isNotBlank() && (!word.romanizationPending || (word.isBackground && !includesBacking))
+
     val isAlignedPrefix =
-        existing.indices.all { index ->
-            val source = entry.words?.getOrNull(index) ?: return@all false
-            existing[index].isBackground == source.isBackground &&
-                existing[index].startTime >= source.startTime &&
-                existing[index].endTime <= source.endTime
+        existing.size <= generated.size &&
+            existing.indices.all { index ->
+                val source = entry.words?.getOrNull(index) ?: return@all false
+                existing[index].isBackground == source.isBackground &&
+                    existing[index].startTime >= source.startTime &&
+                    existing[index].endTime <= source.endTime
+            }
+    if (isAlignedPrefix) {
+        return generated.mapIndexed { index, word ->
+            existing.getOrNull(index)?.takeIf(::keep) ?: word
         }
-    if (!isAlignedPrefix) return generated
-    return generated.mapIndexed { index, word ->
-        existing.getOrNull(index)?.takeIf { it.text.isNotBlank() } ?: word
     }
+
+    // A provider can supply backing words out of order. Match each occurrence only once.
+    fun timing(word: WordTimestamp) = Triple(word.isBackground, word.startTime, word.endTime)
+
+    val byTiming = existing.filter(::keep).groupBy(::timing).mapValues { ArrayDeque(it.value) }
+    val merged = generated.map { word -> byTiming[timing(word)]?.removeFirstOrNull() ?: word }
+    if (byTiming.values.all { it.isEmpty() }) return merged
+
+    val preservedBackground = existing.filter { it.isBackground && keep(it) }
+    if (preservedBackground.isEmpty()) return merged
+    val generatedMain = merged.filterNot(WordTimestamp::isBackground)
+    val uncoveredGeneratedBackground =
+        generated.filter { word ->
+            word.isBackground &&
+                preservedBackground.none { preserved ->
+                    if (
+                        word.isLineTimed ||
+                        preserved.isLineTimed ||
+                        word.endTime <= word.startTime ||
+                        preserved.endTime <= preserved.startTime
+                    ) {
+                        preserved.startTime == word.startTime && preserved.endTime == word.endTime
+                    } else {
+                        preserved.startTime < word.endTime && preserved.endTime > word.startTime
+                    }
+                }
+        }
+    return (generatedMain + preservedBackground + uncoveredGeneratedBackground)
+        .sortedWith(compareBy(WordTimestamp::startTime, WordTimestamp::endTime, WordTimestamp::isBackground))
 }
 
 internal fun romanizationDetectionText(entries: List<LyricsEntry>): String =
     entries.joinToString("\n") { entry ->
-        entry.text + entry.words.orEmpty().joinToString("") { it.text }
+        val words = entry.words
+        if (words.isNullOrEmpty()) return@joinToString entry.text
+        // Glyphmind selects dictionaries per line, so each vocal needs its own line here too.
+        words.groupBy(WordTimestamp::isBackground).values.joinToString("\n") { vocal ->
+            vocal.joinToString("") { it.text + if (it.hasTrailingSpace) " " else "" }.trim()
+        }
     }
 
 internal fun alignRomanizedWords(
@@ -376,10 +416,6 @@ class LyricsRepository(
         val lookupVideoId = videoId.takeUnless { ignoreVideoIdentity }
         val preferWordSynced = Settings.shared.preferWordSyncedLyrics
         val preferredTiming = if (preferWordSynced) LyricsTimingKind.WORD_SYNCED else LyricsTimingKind.LINE_SYNCED
-        val providers =
-            (preferredProviders + if (isVideoContext) listOf(LyricsProvider.SIMPMUSIC) else emptyList())
-                .filter { it != LyricsProvider.AUTO }
-                .distinct()
         val lookupKey =
             lyricsLookupKey(
                 lookupVideoId.orEmpty(),
@@ -391,7 +427,7 @@ class LyricsRepository(
                 isVideoContext,
                 preferVideoProviders,
             )
-        val fetchOrder = lookupKey.providers
+        val providers = lookupKey.providers
         val cachedLyrics =
             databaseDao?.cachedLyrics(videoId)?.let { cached ->
                 if (skipCache && cached.provider == LyricsEntity.LYRICS_NOT_FOUND) {
@@ -460,17 +496,12 @@ class LyricsRepository(
         // Offline, provider requests only time out; keep what is saved and cache no miss.
         if (!isOnline()) return finalResult
 
-        for ((fetchIndex, provider) in fetchOrder.withIndex()) {
-            val index = providers.indexOf(provider).takeIf { it >= 0 } ?: Int.MAX_VALUE
+        for ((index, provider) in providers.withIndex()) {
             currentCoroutineContext().ensureActive()
             if (bestTimingKind >= preferredTiming && index >= bestProviderIndex) continue
             val fetch = fetchProviderLyrics(lookupVideoId, title, artist, duration, album, provider, isVideoContext = isVideoContext)
             acceptFetch(fetch, index)
-            if (bestTimingKind >= preferredTiming &&
-                fetchOrder.drop(fetchIndex + 1).none { providerPriority(it.name, providers) < bestProviderIndex }
-            ) {
-                break
-            }
+            if (bestTimingKind >= preferredTiming && index >= bestProviderIndex) break
         }
 
         val selectedResult = finalResult
@@ -604,7 +635,16 @@ class LyricsRepository(
                             lyricsClient.getLyricsResults(title, artist, duration, album, normalizedVideoId, provider, isVideoContext)
                         } else {
                             listOfNotNull(
-                                lyricsClient.getLyrics(title, artist, duration, album, normalizedVideoId, provider, isVideoContext),
+                                lyricsClient.getLyrics(
+                                    title,
+                                    artist,
+                                    duration,
+                                    album,
+                                    normalizedVideoId,
+                                    provider,
+                                    isVideoContext,
+                                    singleAttempt = provider in LyricsProvider.lyprioFallbacks,
+                                ),
                             )
                         },
                 )
@@ -694,8 +734,17 @@ class LyricsRepository(
                     } else {
                         it
                     }
-                }
-        return LyricsLookupKey(videoId, title, artist, duration, album, providers, isVideoContext, Settings.shared.preferWordSyncedLyrics)
+                }.let(LyricsProvider::automaticFetchOrder)
+        return LyricsLookupKey(
+            videoId,
+            title,
+            artist,
+            duration,
+            album,
+            providers,
+            isVideoContext,
+            Settings.shared.preferWordSyncedLyrics,
+        )
     }
 
     @Serializable
@@ -716,7 +765,8 @@ class LyricsRepository(
     ): LyricsProviderResult {
         if (result.provider == LyricsProvider.USER) {
             databaseDao?.restoreStashedUserLyrics(videoId)
-            return getUserLyrics(videoId)?.let(::userProviderResult) ?: result
+            val lyrics = getUserLyrics(videoId) ?: return result
+            return withContext(Dispatchers.Default) { userProviderResult(lyrics) }
         }
         // An explicit provider choice replaces the User fork; keep it so the User entry can restore it.
         databaseDao?.stashUserLyrics(videoId)
@@ -731,14 +781,16 @@ class LyricsRepository(
         return result
     }
 
-    private fun userProviderResult(lyrics: String): LyricsProviderResult =
-        LyricsProviderResult(
+    private fun userProviderResult(lyrics: String): LyricsProviderResult {
+        val entries = LyricsUtils.parseLyrics(lyrics)
+        return LyricsProviderResult(
             LyricsProvider.USER,
             USER_LYRICS_PROVIDER,
             lyrics,
-            lyricsTimingKind(LyricsUtils.parseLyrics(lyrics)),
-            preview = lyricsResultPreview(LyricsUtils.parseLyrics(lyrics)),
+            lyricsTimingKind(entries),
+            preview = lyricsResultPreview(entries),
         )
+    }
 
     suspend fun getLyricsOffset(videoId: String): Int = savedLyricsOffset(videoId)
 
@@ -894,6 +946,7 @@ class LyricsRepository(
         entries: List<LyricsEntry>,
         forceAiTranslation: Boolean = false,
         allowRemoteTranslation: Boolean = true,
+        skipTranslationCache: Boolean = false,
         onDictionaryPreparation: suspend () -> Unit = {},
         onTranslationProgress: suspend (LyricsTranslationProgress) -> Unit = {},
         onTranslationFailure: suspend (LyricsTranslationFailure) -> Unit = {},
@@ -901,9 +954,34 @@ class LyricsRepository(
         if (entries.isEmpty()) return entries
         val targetLanguage = lyricsTranslationTargetLanguage()
         val translationStyle = Settings.shared.lyricsAiTranslationMode
+        val remoteTranslationAllowed = allowRemoteTranslation && (isOnline() || isLoopbackAiEndpoint())
+        val aiTranslationEnabled = Settings.shared.lyricsAiTranslationEnabled
+        val aiTranslationAvailable = aiTranslationEnabled && (hasAiTranslationCredentials() || forceAiTranslation)
+        val refreshAiTranslation = skipTranslationCache && aiTranslationAvailable && remoteTranslationAllowed && targetLanguage.isNotBlank()
+        val userLyrics = getUserLyrics(videoId)
+        val userEntries =
+            if (userLyrics != null && entries.any { !it.translatedText.isNullOrBlank() || !it.backgroundTranslatedText.isNullOrBlank() }) {
+                withContext(Dispatchers.Default) { LyricsUtils.parseLyrics(userLyrics) }
+            } else {
+                null
+            }
         val preserveUserTranslations =
-            entries.any { !it.translatedText.isNullOrBlank() || !it.backgroundTranslatedText.isNullOrBlank() } &&
-                getUserLyrics(videoId) != null
+            userEntries?.any { !it.translatedText.isNullOrBlank() || !it.backgroundTranslatedText.isNullOrBlank() } == true
+        val userEntriesAligned = userEntries != null && userEntries.size == entries.size
+
+        fun hasUserTranslation(entryIndex: Int): Boolean =
+            if (userEntriesAligned) {
+                !userEntries.getOrNull(entryIndex)?.translatedText.isNullOrBlank()
+            } else {
+                preserveUserTranslations && !entries[entryIndex].translatedText.isNullOrBlank()
+            }
+
+        fun hasUserBackgroundTranslation(entryIndex: Int): Boolean =
+            if (userEntriesAligned) {
+                !userEntries.getOrNull(entryIndex)?.backgroundTranslatedText.isNullOrBlank()
+            } else {
+                preserveUserTranslations && !entries[entryIndex].backgroundTranslatedText.isNullOrBlank()
+            }
         var enriched =
             entries.map { entry ->
                 if (preserveUserTranslations ||
@@ -961,29 +1039,30 @@ class LyricsRepository(
         val sourceWordsPerLine = nonEmpty.map { (_, entry) -> translationSourceWords(entry) } + backgroundSources.map { null }
         val sourceHash = translationLines.joinToString("\n").hashCode().toString()
         val skipLanguageDetection = forceAiTranslation || Settings.shared.lyricsAiActivationMode != "Automatic"
-        val remoteTranslationAllowed = allowRemoteTranslation && (isOnline() || isLoopbackAiEndpoint())
-        val aiTranslationEnabled = Settings.shared.lyricsAiTranslationEnabled
-        val aiTranslationAvailable = aiTranslationEnabled && (hasAiTranslationCredentials() || forceAiTranslation)
         if (aiTranslationAvailable && remoteTranslationAllowed && targetLanguage.isNotBlank() &&
             (forceAiTranslation || Settings.shared.lyricsAiActivationMode != "Manual")
         ) {
             validateSavedAiModels()
         }
-        val configKey = buildTranslationConfigKey() + if (translationStyle != "Romanized") "|glyphmind-v1|$skipLanguageDetection" else ""
+        val configKey = buildTranslationConfigKey() + if (translationStyle != "Romanized") "|glyphmind-v2|$skipLanguageDetection" else ""
 
-        if (Settings.shared.lyricsAiTranslationEnabled && targetLanguage.isNotBlank()) {
+        if (aiTranslationEnabled && targetLanguage.isNotBlank()) {
             val activationMode = Settings.shared.lyricsAiActivationMode
             val cachedTranslation =
-                loadCachedTranslation(
-                    videoId,
-                    targetLanguage,
-                    translationStyle,
-                    sourceHash,
-                    configKey,
-                    translationLines,
-                    sourceWordsPerLine,
-                    allowNotNeeded = !forceAiTranslation,
-                )
+                if (refreshAiTranslation) {
+                    null
+                } else {
+                    loadCachedTranslation(
+                        videoId,
+                        targetLanguage,
+                        translationStyle,
+                        sourceHash,
+                        configKey,
+                        translationLines,
+                        sourceWordsPerLine,
+                        allowNotNeeded = !forceAiTranslation,
+                    )
+                }
             val aiResult =
                 if (cachedTranslation != null) {
                     cachedTranslation.result
@@ -993,16 +1072,20 @@ class LyricsRepository(
                     val lockKey = "$videoId|$targetLanguage|$translationStyle|$sourceHash|$configKey"
                     lockFor(lockKey).withLock {
                         val lockedCache =
-                            loadCachedTranslation(
-                                videoId,
-                                targetLanguage,
-                                translationStyle,
-                                sourceHash,
-                                configKey,
-                                translationLines,
-                                sourceWordsPerLine,
-                                allowNotNeeded = !forceAiTranslation,
-                            )
+                            if (refreshAiTranslation) {
+                                null
+                            } else {
+                                loadCachedTranslation(
+                                    videoId,
+                                    targetLanguage,
+                                    translationStyle,
+                                    sourceHash,
+                                    configKey,
+                                    translationLines,
+                                    sourceWordsPerLine,
+                                    allowNotNeeded = !forceAiTranslation,
+                                )
+                            }
                         if (lockedCache != null) {
                             lockedCache.result
                         } else {
@@ -1024,16 +1107,19 @@ class LyricsRepository(
                                                         .mapNotNull { nonEmpty.getOrNull(it)?.first }
                                                         .filter {
                                                             if (translationStyle == "Romanized") {
-                                                                entries[it].romanizedText.isNullOrBlank()
+                                                                refreshAiTranslation || enriched[it].romanizedText.isNullOrBlank()
                                                             } else {
-                                                                enriched[it].translatedText.isNullOrBlank()
+                                                                (refreshAiTranslation && !hasUserTranslation(it)) ||
+                                                                    enriched[it].translatedText.isNullOrBlank()
                                                             }
                                                         }.toSet(),
                                                 backgroundLines =
                                                     selected
                                                         .mapNotNull { backgroundSources.getOrNull(it - nonEmpty.size)?.first }
-                                                        .filter { enriched[it].backgroundTranslatedText.isNullOrBlank() }
-                                                        .toSet(),
+                                                        .filter {
+                                                            (refreshAiTranslation && !hasUserBackgroundTranslation(it)) ||
+                                                                enriched[it].backgroundTranslatedText.isNullOrBlank()
+                                                        }.toSet(),
                                             ),
                                         )
                                     },
@@ -1062,61 +1148,90 @@ class LyricsRepository(
                         enriched.toMutableList().also { mutable ->
                             nonEmpty.forEachIndexed { translationIndex, (entryIndex, entry) ->
                                 coroutineContext.ensureActive()
+                                val preserveLineTranslation = hasUserTranslation(entryIndex)
                                 val translated =
                                     aiResult.translatedLines?.getOrNull(translationIndex)?.takeIf {
                                         it.isNotBlank() && it != translationLines[translationIndex] &&
-                                            (!preserveUserTranslations || entry.translatedText.isNullOrBlank())
+                                            !preserveLineTranslation
                                     }
                                 val romanized = aiResult.romanizedLines?.getOrNull(translationIndex)?.takeIf { it.isNotBlank() }
                                 val aiWords = aiResult.romanizedWordsPerLine?.getOrNull(translationIndex)
+                                val baseEntry =
+                                    if (refreshAiTranslation && translationStyle == "Romanized" && !romanized.isNullOrBlank()) {
+                                        val preservedBackgroundWords =
+                                            if (entry.words != null) {
+                                                entry.romanizedWords
+                                                    ?.map { word ->
+                                                        if (entry.isBackground || word.isBackground) word else word.copy(text = "")
+                                                    }?.takeIf { words -> words.any { it.text.isNotBlank() } }
+                                            } else {
+                                                null
+                                            }
+                                        entry.copy(romanizedText = null, romanizedWords = preservedBackgroundWords)
+                                    } else {
+                                        entry
+                                    }
                                 val wordRom =
-                                    if (!romanized.isNullOrBlank() && !hasCompleteRomanizedWords(entry)) {
-                                        alignRomanizedWords(entry, romanized, aiWords)
+                                    if (!romanized.isNullOrBlank() && !hasCompleteRomanizedWords(baseEntry)) {
+                                        alignRomanizedWords(baseEntry, romanized, aiWords)
                                     } else {
                                         null
                                     }
-                                val alignedWords = wordRom?.let { mergeRomanizedWords(entry, it) }
+                                val alignedWords = wordRom?.let { mergeRomanizedWords(baseEntry, it) }
                                 val mainRoman =
-                                    if (hasCompleteRomanizedWords(entry)) {
-                                        romanizedWordText(entry.romanizedWords)
+                                    if (hasCompleteRomanizedWords(baseEntry)) {
+                                        romanizedWordText(baseEntry.romanizedWords)
                                     } else {
                                         romanizedWordText(alignedWords)
                                     }
+                                val updatedTranslatedText =
+                                    if (refreshAiTranslation && !preserveLineTranslation && aiResult.translatedLines != null) {
+                                        translated
+                                    } else {
+                                        translated ?: entry.translatedText
+                                    }
                                 mutable[entryIndex] =
                                     entry.copy(
-                                        translatedText = translated ?: entry.translatedText,
+                                        translatedText = updatedTranslatedText,
                                         translationLanguage = if (translated != null) targetLanguage else entry.translationLanguage,
                                         translationMode = if (translated != null) translationStyle else entry.translationMode,
                                         romanizedText =
-                                            if (!entry.romanizedText.isNullOrBlank()) {
-                                                entry.romanizedText
+                                            if (!baseEntry.romanizedText.isNullOrBlank()) {
+                                                baseEntry.romanizedText
                                             } else {
                                                 (
                                                     mainRoman
                                                         ?: romanized
-                                                        ?: entry.romanizedText
+                                                        ?: baseEntry.romanizedText
                                                 )
                                             },
                                         romanizedWords =
-                                            if (hasCompleteRomanizedWords(entry)) {
-                                                entry.romanizedWords
+                                            if (hasCompleteRomanizedWords(baseEntry)) {
+                                                baseEntry.romanizedWords
                                             } else {
-                                                alignedWords ?: entry.romanizedWords
+                                                alignedWords ?: baseEntry.romanizedWords
                                             },
                                     )
                             }
                             backgroundSources.forEachIndexed { index, (entryIndex, source) ->
                                 val entry = mutable[entryIndex]
+                                val preserveBackgroundTranslation = hasUserBackgroundTranslation(entryIndex)
                                 val translated =
                                     aiResult.translatedLines
                                         ?.getOrNull(nonEmpty.size + index)
                                         ?.takeIf {
                                             it.isNotBlank() && it != source &&
-                                                (!preserveUserTranslations || entry.backgroundTranslatedText.isNullOrBlank())
+                                                !preserveBackgroundTranslation
                                         }
+                                val updatedBackgroundTranslatedText =
+                                    if (refreshAiTranslation && !preserveBackgroundTranslation && aiResult.translatedLines != null) {
+                                        translated
+                                    } else {
+                                        translated ?: entry.backgroundTranslatedText
+                                    }
                                 mutable[entryIndex] =
                                     entry.copy(
-                                        backgroundTranslatedText = translated ?: entry.backgroundTranslatedText,
+                                        backgroundTranslatedText = updatedBackgroundTranslatedText,
                                         translationLanguage = if (translated != null) targetLanguage else entry.translationLanguage,
                                         translationMode = if (translated != null) translationStyle else entry.translationMode,
                                     )
@@ -1128,10 +1243,13 @@ class LyricsRepository(
 
         val needsDictionary =
             nonEmpty.any { (index, _) -> needsDictionaryPreparation(enriched[index], romanizationEnabled) }
-        if (enabledLanguages.isNotEmpty() && needsDictionary) {
-            currentCoroutineContext().ensureActive()
-            LyricsRomanizer.prepareDictionariesIfNeeded(dictionaryDetectionText, enabledLanguages, prepareDictionary)
-        }
+        val dictionariesReady =
+            if (enabledLanguages.isNotEmpty() && needsDictionary) {
+                currentCoroutineContext().ensureActive()
+                LyricsRomanizer.prepareDictionariesIfNeeded(dictionaryDetectionText, enabledLanguages, prepareDictionary)
+            } else {
+                false
+            }
         if (romanizationEnabled && enabledLanguages.isNotEmpty()) {
             val fullText = sourceLines.joinToString("\n")
             enriched =
@@ -1140,7 +1258,9 @@ class LyricsRepository(
                     val romanized = enriched.toMutableList()
                     nonEmpty.forEachIndexed { i, (index, entry) ->
                         coroutineContext.ensureActive()
-                        if (!romanized[index].romanizedText.isNullOrBlank()) {
+                        if (!romanized[index].romanizedText.isNullOrBlank() &&
+                            romanized[index].romanizedWords.orEmpty().none { it.isBackground && it.romanizationPending }
+                        ) {
                             return@forEachIndexed
                         }
                         if (hasCompleteRomanizedWords(romanized[index])) {
@@ -1153,14 +1273,15 @@ class LyricsRepository(
                         if (!entry.words.isNullOrEmpty()) {
                             val wordRoman =
                                 LyricsRomanizer.romanizeWords(
-                                    fullText = fullText,
+                                    fullText = dictionaryDetectionText,
                                     line = lineToRomanize,
                                     words = entry.words,
                                     enabledLanguages = enabledLanguages,
                                     cyrillicByLine = Settings.shared.lyricsRomanizeCyrillicByLine,
+                                    dictionariesReady = dictionariesReady,
                                 )
                             if (wordRoman != null) {
-                                val romanizedWords = mergeRomanizedWords(romanized[index], wordRoman.second)
+                                val romanizedWords = mergeRomanizedWords(romanized[index], wordRoman.second, includesBacking = true)
                                 val mainRomanText =
                                     romanizedWords
                                         .filter { !it.isBackground }
@@ -1169,7 +1290,9 @@ class LyricsRepository(
                                         .ifBlank { wordRoman.first }
                                 romanized[index] =
                                     romanized[index].copy(
-                                        romanizedText = mainRomanText,
+                                        romanizedText =
+                                            romanized[index].romanizedText?.takeIf(String::isNotBlank)
+                                                ?: mainRomanText.takeUnless { romanizedWords.any(WordTimestamp::romanizationPending) },
                                         romanizedWords = romanizedWords,
                                     )
                             }
@@ -1257,8 +1380,12 @@ class LyricsRepository(
                 (
                     !entity.translationNotNeeded && entity.translationConfigKey.let { storedKey ->
                         completedTranslationConfigKeys(configKey).any { key ->
-                            storedKey.split('|').filterIndexed { index, _ -> index != 4 } ==
-                                key.split('|').filterIndexed { index, _ -> index != 4 }
+                            if (translationStyle == "Romanized") {
+                                storedKey == key
+                            } else {
+                                storedKey.split('|').filterIndexed { index, _ -> index != 4 } ==
+                                    key.split('|').filterIndexed { index, _ -> index != 4 }
+                            }
                         }
                     } == true
                 )
@@ -1475,14 +1602,18 @@ class LyricsRepository(
         val baseKey =
             configKey
                 .removeSuffix(
-                    "|glyphmind-v1|false",
-                ).removeSuffix("|glyphmind-v1|true")
+                    "|glyphmind-v2|false",
+                ).removeSuffix("|glyphmind-v2|true")
+                .removeSuffix("|glyphmind-v1|false")
+                .removeSuffix("|glyphmind-v1|true")
                 .removeSuffix("|passages-v1|false")
                 .removeSuffix("|passages-v1|true")
         val keys =
             if (baseKey != configKey) {
                 listOf(
                     baseKey,
+                    "$baseKey|glyphmind-v2|false",
+                    "$baseKey|glyphmind-v2|true",
                     "$baseKey|glyphmind-v1|false",
                     "$baseKey|glyphmind-v1|true",
                     "$baseKey|passages-v1|false",
@@ -1507,7 +1638,7 @@ class LyricsRepository(
             Settings.shared.lyricsAiProvider,
             Settings.shared.lyricsAiCredentials(Settings.shared.lyricsAiProvider).second,
             Settings.shared.lyricsAiModel,
-            "glyphmind-0.1.0",
+            "glyphmind-0.2.0",
             Settings.shared.lyricsAiSystemPrompt
                 .hashCode()
                 .toString(),
@@ -1591,8 +1722,8 @@ class LyricsRepository(
     }
 
     private companion object {
-        const val AI_TRANSLATION_CACHE_VERSION = "v5"
-        val LEGACY_AI_TRANSLATION_CACHE_VERSIONS = listOf("v2", "v3", "v4")
+        const val AI_TRANSLATION_CACHE_VERSION = "v6"
+        val LEGACY_AI_TRANSLATION_CACHE_VERSIONS = listOf("v2", "v3", "v4", "v5")
         const val SYNCED_TRANSLATION_PREFIX = "METROLIST_TRANSLATION_V2:"
         const val PROVIDER_TIMEOUT_MS = 10_000L
         const val PROVIDER_RESULTS_CONCURRENCY = 12

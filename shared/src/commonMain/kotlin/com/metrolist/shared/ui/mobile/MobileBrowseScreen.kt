@@ -31,6 +31,7 @@ internal data class MobileBrowseDestination(
     val id: String,
     val params: String?,
     val title: String,
+    val artistId: String? = null,
 )
 
 internal fun YTItem.mobileBrowseDestination(): MobileBrowseDestination? {
@@ -64,7 +65,10 @@ internal fun MobileBrowseScreen(
     val page = model.page
 
     BrowseContent(
-        page = remember(page, blockedVersion) { page.copy(sections = BlockedContent.filterSections(page.sections)) },
+        page =
+            remember(page, blockedVersion, destination.artistId) {
+                page.copy(sections = BlockedContent.filterSections(page.sections, BlockedContent.browseSnapshot(destination.artistId)))
+            },
         browseId = destination.id,
         isLoading = model.isLoading,
         isLoadingMore = model.isLoadingMore,

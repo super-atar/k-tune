@@ -28,6 +28,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,10 +46,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.lifecycleScope
 import com.metrolist.android.deviceconnect.AndroidDeviceConnect
+import com.metrolist.android.display.applyRefreshRatePreference
 import com.metrolist.android.listentogether.AndroidListenTogetherManager
 import com.metrolist.android.locale.AppLocale
 import com.metrolist.android.onboarding.OnboardingDestination
@@ -72,8 +78,9 @@ import com.metrolist.shared.settings.defaultOpenTabRoot
 import com.metrolist.shared.state.GlobalYouTube
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.state.applyContentRegion
-import com.metrolist.shared.ui.LocalIsInPipMode
 import com.metrolist.shared.ui.LocalIsTv
+import com.metrolist.shared.ui.components.LocalDecorativeAnimationInterval
+import com.metrolist.shared.ui.components.LocalVisualWorkActive
 import com.metrolist.shared.ui.theme.appearanceDensity
 import com.metrolist.shared.youtube.playback.AndroidTokenProvider
 import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
@@ -82,9 +89,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.get
 import java.util.UUID
+import kotlin.time.Duration.Companion.milliseconds
 
 internal class NavigationRestorationViewModel(
     private val savedState: SavedStateHandle,
@@ -107,9 +116,12 @@ class MainActivity : ComponentActivity() {
         const val ACTION_PLAYLIST_IMPORT = "com.metrolist.music.action.PLAYLIST_IMPORT"
         const val EXTRA_IMPORT_RESULT_MESSAGE = "import_result_message"
         const val ACTION_DOWNLOADS = "com.metrolist.music.action.DOWNLOADS"
+        const val ACTION_DOWNLOADS_CANCEL_ALL = "com.metrolist.music.action.DOWNLOADS_CANCEL_ALL"
         const val ACTION_LISTEN_TOGETHER = "com.metrolist.music.action.LISTEN_TOGETHER"
         const val ACTION_LIBRARY = "com.metrolist.music.action.LIBRARY"
         const val ACTION_UPDATES = "com.metrolist.music.action.UPDATES"
+        const val EXTRA_UPDATE_INSTALL_ERROR = "update_install_error"
+        const val EXTRA_UPDATE_INSTALL_ATTEMPT = "update_install_attempt"
         const val ACTION_LOGIN = "com.metrolist.music.action.LOGIN"
         const val ACTION_BACKUP_RESTORE = "com.metrolist.music.action.BACKUP_RESTORE"
         const val ACTION_RECOGNITION = "com.metrolist.music.action.RECOGNITION"
@@ -128,7 +140,6 @@ class MainActivity : ComponentActivity() {
 
     private val incomingIntentState = mutableStateOf<Intent?>(null)
     private var incomingPlaybackSong: Deferred<SongItem>? = null
-    private val isInPipModeState = mutableStateOf(false)
     private val navigationRestoration: NavigationRestorationViewModel by viewModels()
     private lateinit var startupPresentation: StartupPresentation
     private var startupTraceOpen = false
@@ -166,7 +177,7 @@ class MainActivity : ComponentActivity() {
         }
         super.onCreate(savedInstanceState)
         lifecycleScope.launch {
-            recovery.report.collect { id -> if (id != null) showStartupRecovery() }
+            recovery.failure.collect { failure -> if (failure != null) showStartupRecovery() }
         }
         recovery.run { initializeActivity(savedInstanceState) }
     }
@@ -177,8 +188,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showStartupRecovery() {
-        val id = (application as App).recovery.claimReport(window.decorView.hasWindowFocus()) ?: return
-        CrashHandler.launch(this, id, terminateAfterHandoff = true)
+        when (val failure = (application as App).recovery.claimFailure(window.decorView.hasWindowFocus())) {
+            null -> return
+            is StartupRecovery.Failure.Report -> CrashHandler.launch(this, failure.id, terminateAfterHandoff = true)
+            StartupRecovery.Failure.StorageFull -> CrashHandler.launchStorageFull(this)
+        }
         finish()
     }
 
@@ -195,7 +209,6 @@ class MainActivity : ComponentActivity() {
             }
         incomingIntentState.value = pendingIntent
         setIntent(pendingIntent ?: Intent(this, MainActivity::class.java))
-        isInPipModeState.value = isInPictureInPictureMode
         WindowCompat.enableEdgeToEdge(window)
         val lightSystemBars = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK != Configuration.UI_MODE_NIGHT_YES
         WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -229,6 +242,12 @@ class MainActivity : ComponentActivity() {
                 }
                 consumeDiscordCallback(intent)
                 app.restoreDeviceConnectIfEnabled()
+                // Applied before setContent; MetrolistApp only follows later changes.
+                GlobalYouTube.applyContentRegion(
+                    contentCountry = Settings.shared.contentCountry,
+                    contentLanguage = Settings.shared.contentLanguage,
+                    systemLocale = AppLocale.systemLocale(this@MainActivity),
+                )
                 prepareIncomingPlayback()
                 showContent()
             }
@@ -238,11 +257,6 @@ class MainActivity : ComponentActivity() {
     private fun prepareIncomingPlayback() {
         if (!(application as App).onboardingManager.isComplete) return
         val destination = incomingIntentState.value?.toIncomingDestination() as? IncomingDestination.PlayVideo ?: return
-        GlobalYouTube.applyContentRegion(
-            contentCountry = Settings.shared.contentCountry,
-            contentLanguage = Settings.shared.contentLanguage,
-            systemLocale = AppLocale.systemLocale(this),
-        )
         lifecycleScope.launch {
             (get<TokenProvider>() as? AndroidTokenProvider)?.prewarm()
         }
@@ -279,6 +293,10 @@ class MainActivity : ComponentActivity() {
             Settings.shared.libraryFilter = LibraryFilterType.DEFAULT
         }
         setContent {
+            val refreshRateMode = Settings.shared.androidRefreshRateMode
+            LaunchedEffect(refreshRateMode) {
+                this@MainActivity.applyRefreshRatePreference(refreshRateMode)
+            }
             val systemDensity = LocalDensity.current
             val windowSize = LocalWindowInfo.current.containerDpSize
             val safeInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
@@ -302,12 +320,19 @@ class MainActivity : ComponentActivity() {
                         override val minimumTouchTargetSize = systemViewConfiguration.minimumTouchTargetSize * touchTargetScale
                     }
                 }
+            val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+            val windowFocused = LocalWindowInfo.current.isWindowFocused
+            val visualWorkActive = remember { MutableStateFlow(lifecycleState.isAtLeast(Lifecycle.State.STARTED)) }
+            SideEffect {
+                visualWorkActive.value = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+            }
             CompositionLocalProvider(
                 LocalStartupPresentation provides startupPresentation,
                 LocalViewConfiguration provides viewConfiguration,
                 LocalMinimumInteractiveComponentSize provides LocalMinimumInteractiveComponentSize.current * touchTargetScale,
-                LocalIsInPipMode provides isInPipModeState.value,
                 LocalDensity provides density,
+                LocalVisualWorkActive provides visualWorkActive,
+                LocalDecorativeAnimationInterval provides if (windowFocused) 50.milliseconds else 200.milliseconds,
             ) {
                 val app = application as App
                 var onboardingComplete by remember { mutableStateOf(app.onboardingManager.isComplete) }
@@ -362,14 +387,6 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         endStartupTrace()
         super.onDestroy()
-    }
-
-    override fun onPictureInPictureModeChanged(
-        isInPictureInPictureMode: Boolean,
-        newConfig: Configuration,
-    ) {
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        isInPipModeState.value = isInPictureInPictureMode
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

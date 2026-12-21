@@ -18,6 +18,8 @@ import com.metrolist.desktop.state.app.AppState
 import com.metrolist.desktop.utils.DesktopImageLoader
 import com.metrolist.shared.api.musicvideo.MusicVideoResolver
 import com.metrolist.shared.db.MusicDatabase
+import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.liked_songs
 import com.metrolist.shared.model.AlbumItem
 import com.metrolist.shared.model.BrowseItem
 import com.metrolist.shared.model.Chip
@@ -27,14 +29,18 @@ import com.metrolist.shared.model.PlaylistItem
 import com.metrolist.shared.model.PodcastItem
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.YTItem
+import com.metrolist.shared.model.YouTubeRequestError
 import com.metrolist.shared.model.canonicalHomeItemId
 import com.metrolist.shared.model.heardInShortsItemIds
 import com.metrolist.shared.model.isDesktopHomeDiscoverySection
 import com.metrolist.shared.model.isQuickPicksSection
 import com.metrolist.shared.model.mergeAndDeduplicateHomeSections
+import com.metrolist.shared.ui.menu.SpeedDialPinMoves
 import com.metrolist.shared.viewmodels.HomeViewModel
 import com.metrolist.shared.viewmodels.uncategorizedHomeSections
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.getString
 import org.koin.core.context.GlobalContext
 import com.metrolist.shared.model.refetchSongMetadata as refetchSongMetadataFromYouTube
 
@@ -42,12 +48,12 @@ object HomeState {
     private const val MAX_SCROLL_STATES = 32
     private val database: MusicDatabase by lazy { GlobalContext.get().get() }
     private val musicVideoResolver: MusicVideoResolver by lazy { GlobalContext.get().get() }
-    private val homeViewModel = HomeViewModel(database, AppState.scope, likedSongsName = "Liked Songs")
+    private val homeViewModel = HomeViewModel(database, AppState.scope, likedSongsName = runBlocking { getString(Res.string.liked_songs) })
     var uiState by mutableStateOf(homeViewModel.uiState.value.forDesktopDiscovery())
         private set
     var isHomeLoading by mutableStateOf(false)
     var isLoadingMore by mutableStateOf(false)
-    var homeError by mutableStateOf<String?>(null)
+    var homeError by mutableStateOf<YouTubeRequestError?>(null)
     var homePageData by mutableStateOf(HomePageData())
     var selectedChip by mutableStateOf<Chip?>(null)
 
@@ -136,6 +142,9 @@ object HomeState {
 
     fun moveSpeedDialItemLater(id: String) = homeViewModel.moveSpeedDialItemLater(id)
 
+    fun speedDialPinMoves(id: String) =
+        SpeedDialPinMoves.of(uiState.speedDialPinnedIds, id, ::moveSpeedDialItemEarlier, ::moveSpeedDialItemLater)
+
     fun setSpeedDialSurprisePinned(pinned: Boolean) = homeViewModel.setSpeedDialSurprisePinned(pinned)
 
     fun refetchSongMetadata(song: SongItem) {
@@ -145,10 +154,6 @@ object HomeState {
             DesktopImageLoader.evictArtwork(refreshed.thumbnail)
             homeViewModel.updateSongMetadata(refreshed)
         }
-    }
-
-    fun setLikedSongsName(name: String) {
-        homeViewModel.likedSongsName = name
     }
 }
 

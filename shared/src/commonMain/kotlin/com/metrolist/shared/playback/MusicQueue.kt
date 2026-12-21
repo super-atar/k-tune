@@ -16,7 +16,15 @@ data class MusicQueueEntry(
 data class MusicQueueState(
     val entries: List<MusicQueueEntry> = emptyList(),
     val currentIndex: Int = -1,
-)
+    val playbackQueueSize: Int = entries.size,
+    val hasQueueContinuation: Boolean = false,
+) {
+    fun promotedSuggestion(index: Int): SongItem? {
+        val song = entries.getOrNull(index)?.song ?: return null
+        if (index <= currentIndex || !song.queueSourceTitle.isRecommendedQueueSource()) return null
+        return song.asManuallyAddedQueueItem()
+    }
+}
 
 class MusicQueue {
     private class Entry(

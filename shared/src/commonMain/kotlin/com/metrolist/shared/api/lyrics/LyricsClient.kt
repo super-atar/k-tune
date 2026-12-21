@@ -6,8 +6,10 @@
 package com.metrolist.shared.api.lyrics
 
 import com.metrolist.shared.model.LyricsProvider
+import com.metrolist.shared.model.LyricsTimingKind
 import com.metrolist.shared.model.LyricsWithProvider
 import com.metrolist.shared.network.QuietHttpFailures
+import com.metrolist.shared.repository.prefersLyrics
 import com.metrolist.shared.repository.usableProviderLyrics
 import com.metrolist.shared.settings.Settings
 import io.ktor.client.HttpClient
@@ -23,6 +25,7 @@ interface LyricsFetcher {
         videoId: String? = null,
         provider: LyricsProvider = LyricsProvider.AUTO,
         isVideoContext: Boolean = false,
+        singleAttempt: Boolean = false,
     ): LyricsWithProvider?
 
     suspend fun getLyricsResults(
@@ -43,6 +46,7 @@ class LyricsClient(
 ) : LyricsFetcher {
     private val betterLyricsProvider = BetterLyricsProvider(httpClient)
     private val unisonLyricsProvider = UnisonProvider(httpClient)
+    private val limusicLyricsProvider = LimusicLyricsProvider(httpClient)
     private val lrcLibProvider = LrcLibLyricsProvider(httpClient)
     private val lrcredLyricsProvider = LrcredLyricsProvider(httpClient)
     private val simpMusicProvider = SimpMusicLyricsProvider(httpClient)
@@ -60,8 +64,9 @@ class LyricsClient(
         videoId: String?,
         provider: LyricsProvider,
         isVideoContext: Boolean,
+        singleAttempt: Boolean,
     ): LyricsWithProvider? =
-        withContext(QuietHttpFailures) { fetchLyrics(title, artist, duration, album, videoId, provider, isVideoContext) }
+        withContext(QuietHttpFailures) { fetchLyrics(title, artist, duration, album, videoId, provider, isVideoContext, singleAttempt) }
 
     private suspend fun fetchLyrics(
         title: String,
@@ -71,6 +76,7 @@ class LyricsClient(
         videoId: String?,
         provider: LyricsProvider,
         isVideoContext: Boolean,
+        singleAttempt: Boolean = false,
     ): LyricsWithProvider? {
         val durationMs = duration ?: 0L
         val durationSec = durationMs / 1000
@@ -89,11 +95,15 @@ class LyricsClient(
             }
 
             LyricsProvider.LRCRED -> {
-                result("lrc.red") { lrcredLyricsProvider.getLyrics(title, artist, duration, album, videoId) }
+                result("lrc.red") { lrcredLyricsProvider.getLyrics(title, artist, duration, album, videoId, singleAttempt = singleAttempt) }
             }
 
             LyricsProvider.UNISON -> {
                 result("Unison") { unisonLyricsProvider.getLyrics(title, artist, duration, album, videoId, isVideoContext) }
+            }
+
+            LyricsProvider.LIMUSIC -> {
+                result("Limusic") { videoId?.let { limusicLyricsProvider.getLyrics(it, title, artist, isVideoContext) } }
             }
 
             LyricsProvider.SIMPMUSIC -> {
@@ -101,7 +111,7 @@ class LyricsClient(
             }
 
             LyricsProvider.LRCLIB -> {
-                result("LrcLib") { lrcLibProvider.getLyrics(title, artist, duration, album) }
+                result("LrcLib") { lrcLibProvider.getLyrics(title, artist, duration, album, singleAttempt) }
             }
 
             LyricsProvider.KUGOU -> {
@@ -124,24 +134,44 @@ class LyricsClient(
                 var failure: Exception? = null
                 var lyrics: LyricsWithProvider? = null
                 val providers =
-                    LyricsProvider.preferredProvidersForFetch(
-                        LyricsProvider.parseUserOrderFromStoredCsv(Settings.shared.lyricsProviderOrder),
-                        LyricsProvider.parseEnabledFromStoredCsv(Settings.shared.lyricsEnabledProviders),
-                        Settings.shared.lyricsYoutubeCaptionsEnabled,
+                    LyricsProvider.automaticFetchOrder(
+                        LyricsProvider.preferredProvidersForFetch(
+                            LyricsProvider.parseUserOrderFromStoredCsv(Settings.shared.lyricsProviderOrder),
+                            LyricsProvider.parseEnabledFromStoredCsv(Settings.shared.lyricsEnabledProviders),
+                            Settings.shared.lyricsYoutubeCaptionsEnabled,
+                        ),
                     )
+                val preferWords = Settings.shared.preferWordSyncedLyrics
+                val preferredTiming = if (preferWords) LyricsTimingKind.WORD_SYNCED else LyricsTimingKind.LINE_SYNCED
                 for (candidate in providers) {
                     try {
-                        for (result in listOfNotNull(getLyrics(title, artist, duration, album, videoId, candidate, isVideoContext))) {
+                        val result =
+                            getLyrics(
+                                title,
+                                artist,
+                                duration,
+                                album,
+                                videoId,
+                                candidate,
+                                isVideoContext,
+                                singleAttempt = candidate in LyricsProvider.lyprioFallbacks,
+                            )
+                        if (result != null) {
                             val parsed = LyricsUtils.parseLyrics(result.lyrics)
-                            if (usableProviderLyrics(parsed) && (lyrics == null || LyricsUtils.hasPlaybackTiming(parsed))) lyrics = result
+                            if (usableProviderLyrics(parsed) &&
+                                lyrics?.let { !prefersLyrics(result, it, providers, preferWords) } != true
+                            ) {
+                                lyrics = result
+                            }
                         }
-                        if (lyrics?.let { LyricsUtils.hasPlaybackTiming(LyricsUtils.parseLyrics(it.lyrics)) } == true) break
+                        if (lyrics?.let { lyricsTimingKind(LyricsUtils.parseLyrics(it.lyrics)) >= preferredTiming } == true) break
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Exception) {
                         failure = error
                     }
                 }
+
                 if (lyrics == null) failure?.let { throw it }
                 lyrics
             }

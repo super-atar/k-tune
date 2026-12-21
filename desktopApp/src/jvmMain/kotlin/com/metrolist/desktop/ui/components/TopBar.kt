@@ -8,7 +8,6 @@
 package com.metrolist.desktop.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -19,7 +18,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,21 +30,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -55,6 +51,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.selectAll
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.material3.ButtonDefaults
@@ -73,6 +70,7 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -101,6 +99,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -110,6 +109,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -119,6 +119,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -161,6 +162,8 @@ import com.metrolist.shared.generated.resources.errors
 import com.metrolist.shared.generated.resources.exit_fullscreen
 import com.metrolist.shared.generated.resources.expand
 import com.metrolist.shared.generated.resources.fullscreen
+import com.metrolist.shared.generated.resources.go_back
+import com.metrolist.shared.generated.resources.go_forward
 import com.metrolist.shared.generated.resources.loading
 import com.metrolist.shared.generated.resources.lyrics
 import com.metrolist.shared.generated.resources.menu_repeat_all
@@ -188,12 +191,12 @@ import com.metrolist.shared.model.RepeatMode
 import com.metrolist.shared.model.previewThumbnailUrl
 import com.metrolist.shared.playlistimport.PlaylistImportProgressIndicator
 import com.metrolist.shared.settings.Settings
-import com.metrolist.shared.settings.displayName
+import com.metrolist.shared.settings.displayNames
+import com.metrolist.shared.ui.components.PlayerControlColors
 import com.metrolist.shared.ui.components.playbackMarquee
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.AdaptiveWidthBreakpoint
 import com.metrolist.shared.ui.navigation.navigationPopupSource
-import com.metrolist.shared.ui.theme.uiEnhanced
 import com.metrolist.shared.ui.utils.DragScrollableColumn
 import com.metrolist.shared.ui.utils.verticalScrollWithDrag
 import com.metrolist.shared.utils.OsUtil
@@ -214,6 +217,10 @@ fun DesktopWindowScope.CustomTitleBar(
     selectedNavIndex: Int = 0,
     hideSearch: Boolean = false,
     onRefresh: (() -> Unit)? = null,
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
 ) {
     var showAccountPanel by remember { mutableStateOf(false) }
 
@@ -231,41 +238,29 @@ fun DesktopWindowScope.CustomTitleBar(
         TopBarRefreshButton(onRefresh)
     }
     val titlebarContent: @Composable () -> Unit = {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(DesktopTitleBarHeight)
-                    .background(colorScheme.surfaceContainer)
-                    .windowInsetsPadding(LocalCaptionBarInsets.current.only(WindowInsetsSides.Right))
-                    .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Start,
-            ) {
+        TitleBarLayout(
+            background = colorScheme.surfaceContainer,
+            start = {
                 if (isMacOS) {
                     Spacer(Modifier.width(12.dp))
                 }
-                AccountMenuButton(
-                    showAccountMenu = showAccountPanel,
-                    onToggleAccountMenu = { showAccountPanel = !showAccountPanel },
-                    onDismissAccountMenu = { showAccountPanel = false },
-                    colorScheme = colorScheme,
+                TopBarNavigationButtons(
+                    canGoBack = canGoBack,
+                    canGoForward = canGoForward,
+                    onBack = onBack,
+                    onForward = onForward,
                 )
                 navItems()
                 DevtoolsButton(colorScheme)
-            }
-
-            Box(
-                modifier = Modifier.weight(2f),
-                contentAlignment = Alignment.Center,
-            ) {
+            },
+            center = {
                 if (hideSearch) {
                     IconButton(onClick = { UiState.showFloatingSearch = true }, shapes = IconButtonDefaults.shapes()) {
-                        Icon(MetrolistIcons.Default.Search, contentDescription = stringResource(Res.string.search))
+                        Icon(
+                            MetrolistIcons.Default.Search,
+                            contentDescription = stringResource(Res.string.search),
+                            tint = colorScheme.onSurfaceVariant,
+                        )
                     }
                 } else {
                     M3ExpressiveSearchBar(
@@ -277,21 +272,24 @@ fun DesktopWindowScope.CustomTitleBar(
                         searchWidth = searchWidth,
                     )
                 }
-            }
-
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End,
-            ) {
-                PlaylistImportProgressIndicator()
+            },
+            end = {
+                if (!UiState.showSettings) {
+                    PlaylistImportProgressIndicator()
+                }
                 ExpressiveDownloadIndicatorPill(colorScheme)
-            }
-        }
+                AccountMenuButton(
+                    showAccountMenu = showAccountPanel,
+                    onToggleAccountMenu = { showAccountPanel = !showAccountPanel },
+                    onDismissAccountMenu = { showAccountPanel = false },
+                    colorScheme = colorScheme,
+                )
+            },
+        )
     }
 
     if (isMacOS && !Settings.shared.enableSystemWindowFrame) {
-        MacTitleBarChrome(colorScheme = colorScheme, content = titlebarContent)
+        titlebarContent()
     } else if (OsUtil.isLinux && !Settings.shared.enableSystemWindowFrame) {
         WindowDragHandle(
             isMaximized = UiState.isMaximized,
@@ -314,6 +312,10 @@ fun DesktopWindowScope.TopBarWithPlayer(
     toggleWindowFullscreen: () -> Unit,
     showSearchInTopBar: Boolean = true,
     onRefresh: (() -> Unit)? = null,
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
 ) {
     val currentTrack = PlayerState.currentTrack
     val isPlaying = PlayerState.isPlaying
@@ -345,27 +347,15 @@ fun DesktopWindowScope.TopBarWithPlayer(
             },
         )
     val titlebarContent2: @Composable () -> Unit = {
-        val bgColor = colorScheme.surfaceContainer
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(DesktopTitleBarHeight)
-                    .background(bgColor)
-                    .windowInsetsPadding(LocalCaptionBarInsets.current.only(WindowInsetsSides.Right))
-                    .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AccountMenuButton(
-                    showAccountMenu = showAccountPanel,
-                    onToggleAccountMenu = { showAccountPanel = !showAccountPanel },
-                    onDismissAccountMenu = { showAccountPanel = false },
-                    colorScheme = colorScheme,
+        TitleBarLayout(
+            background = colorScheme.surfaceContainer,
+            startSpacing = 4.dp,
+            start = {
+                TopBarNavigationButtons(
+                    canGoBack = canGoBack,
+                    canGoForward = canGoForward,
+                    onBack = onBack,
+                    onForward = onForward,
                 )
                 navItems()
                 DevtoolsButton(colorScheme)
@@ -377,149 +367,292 @@ fun DesktopWindowScope.TopBarWithPlayer(
                         Icon(
                             MetrolistIcons.Default.Search,
                             contentDescription = stringResource(Res.string.search),
+                            tint = colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-            }
-
-            if (currentTrack != null) {
+            },
+            center = {
+                if (currentTrack == null) return@TitleBarLayout
                 Row(
-                    modifier = Modifier.weight(2f),
+                    modifier = Modifier.fillMaxSize(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val controlsRow: @Composable () -> Unit = {
-                        Row(
-                            modifier = Modifier.width(if (isWindowTight) 128.dp else 280.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            if (!isWindowTight) {
-                                IconButton(
-                                    onClick = { PlayerState.toggleShuffle() },
-                                    modifier = Modifier.size(40.dp).semantics { stateDescription = shuffleStateDescription },
-                                    shapes = IconButtonDefaults.shapes(),
+                    PlayerControlColors {
+                        // Player controls read the monochrome scheme; navigation and search keep the app scheme.
+                        val colorScheme = MaterialTheme.colorScheme
+                        val controlsRow: @Composable () -> Unit = {
+                            Row(
+                                modifier = Modifier.width(if (isWindowTight) 128.dp else 280.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                if (!isWindowTight) {
+                                    IconButton(
+                                        onClick = { PlayerState.toggleShuffle() },
+                                        modifier = Modifier.size(40.dp).semantics { stateDescription = shuffleStateDescription },
+                                        shapes = IconButtonDefaults.shapes(),
+                                    ) {
+                                        Icon(
+                                            MetrolistIcons.Rounded.Shuffle,
+                                            contentDescription = stringResource(Res.string.shuffle),
+                                            tint = if (PlayerState.shuffleEnabled) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+
+                                    Spacer(Modifier.width(4.dp))
+                                }
+
+                                FilledTonalButton(
+                                    onClick = { PlayerState.skipPrevious() },
+                                    shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(18.dp)),
+                                    interactionSource = backInteractionSource,
+                                    colors =
+                                        ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = colorScheme.surfaceContainerHighest,
+                                            contentColor = colorScheme.onSurface,
+                                        ),
+                                    contentPadding = PaddingValues(horizontal = 0.dp),
+                                    modifier = Modifier.height(36.dp).width(36.dp),
                                 ) {
                                     Icon(
-                                        MetrolistIcons.Rounded.Shuffle,
-                                        contentDescription = stringResource(Res.string.shuffle),
-                                        tint = if (PlayerState.shuffleEnabled) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                        MetrolistIcons.Rounded.SkipPrevious,
+                                        stringResource(Res.string.previous),
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
 
                                 Spacer(Modifier.width(4.dp))
-                            }
 
-                            FilledTonalButton(
-                                onClick = { PlayerState.skipPrevious() },
-                                shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(18.dp)),
-                                interactionSource = backInteractionSource,
-                                colors =
-                                    ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = colorScheme.surfaceContainerHighest,
-                                        contentColor = colorScheme.onSurface,
-                                    ),
-                                contentPadding = PaddingValues(horizontal = 0.dp),
-                                modifier = Modifier.height(36.dp).width(36.dp),
-                            ) {
-                                Icon(
-                                    MetrolistIcons.Rounded.SkipPrevious,
-                                    stringResource(Res.string.previous),
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-
-                            Spacer(Modifier.width(4.dp))
-
-                            FilledTonalButton(
-                                onClick = { PlayerState.togglePlay() },
-                                shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(18.dp)),
-                                interactionSource = playPauseInteractionSource,
-                                colors =
-                                    ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = colorScheme.primary,
-                                        contentColor = colorScheme.onPrimary,
-                                    ),
-                                contentPadding = PaddingValues(horizontal = if (isWindowTight) 8.dp else 16.dp),
-                                modifier = Modifier.height(36.dp).weight(1f),
-                            ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically,
+                                FilledTonalButton(
+                                    onClick = { PlayerState.togglePlay() },
+                                    shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(18.dp)),
+                                    interactionSource = playPauseInteractionSource,
+                                    colors =
+                                        ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = colorScheme.primary,
+                                            contentColor = colorScheme.onPrimary,
+                                        ),
+                                    contentPadding = PaddingValues(horizontal = if (isWindowTight) 8.dp else 16.dp),
+                                    modifier = Modifier.height(36.dp).weight(1f),
                                 ) {
-                                    val loadingText = stringResource(Res.string.loading)
-                                    if (PlayerState.isPlaybackLoading) {
-                                        LoadingIndicator(
-                                            modifier =
-                                                Modifier.size(18.dp).semantics {
-                                                    contentDescription = loadingText
+                                    Row(
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        val loadingText = stringResource(Res.string.loading)
+                                        if (PlayerState.isPlaybackLoading) {
+                                            LoadingIndicator(
+                                                modifier =
+                                                    Modifier.size(18.dp).semantics {
+                                                        contentDescription = loadingText
+                                                    },
+                                                color = LocalContentColor.current,
+                                            )
+                                        } else {
+                                            Icon(
+                                                if (isPlaying) MetrolistIcons.Rounded.Pause else MetrolistIcons.Rounded.PlayArrow,
+                                                if (isWindowTight) {
+                                                    stringResource(
+                                                        if (isPlaying) Res.string.pause else Res.string.play,
+                                                    )
+                                                } else {
+                                                    null
                                                 },
-                                            color = LocalContentColor.current,
-                                        )
-                                    } else {
-                                        Icon(
-                                            if (isPlaying) MetrolistIcons.Rounded.Pause else MetrolistIcons.Rounded.PlayArrow,
-                                            if (isWindowTight) {
-                                                stringResource(
-                                                    if (isPlaying) Res.string.pause else Res.string.play,
-                                                )
-                                            } else {
-                                                null
-                                            },
-                                            modifier = Modifier.size(18.dp),
-                                        )
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        if (!isWindowTight && !PlayerState.isPlaybackLoading) {
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                if (isPlaying) {
+                                                    stringResource(Res.string.pause)
+                                                } else {
+                                                    stringResource(Res.string.play)
+                                                },
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
-                                    if (!isWindowTight && !PlayerState.isPlaybackLoading) {
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            if (isPlaying) {
-                                                stringResource(Res.string.pause)
+                                }
+
+                                Spacer(Modifier.width(4.dp))
+
+                                FilledTonalButton(
+                                    onClick = { PlayerState.skipNext() },
+                                    shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(18.dp)),
+                                    interactionSource = nextInteractionSource,
+                                    colors =
+                                        ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = colorScheme.surfaceContainerHighest,
+                                            contentColor = colorScheme.onSurface,
+                                        ),
+                                    contentPadding = PaddingValues(horizontal = 0.dp),
+                                    modifier = Modifier.height(36.dp).width(36.dp),
+                                ) {
+                                    Icon(MetrolistIcons.Rounded.SkipNext, stringResource(Res.string.next), modifier = Modifier.size(18.dp))
+                                }
+
+                                if (!isWindowTight) {
+                                    Spacer(Modifier.width(4.dp))
+
+                                    IconButton(
+                                        onClick = { PlayerState.cycleRepeatMode() },
+                                        modifier = Modifier.size(40.dp).semantics { stateDescription = repeatStateDescription },
+                                        shapes = IconButtonDefaults.shapes(),
+                                    ) {
+                                        Icon(
+                                            if (PlayerState.repeatMode == RepeatMode.ONE) {
+                                                MetrolistIcons.Rounded.RepeatOne
                                             } else {
-                                                stringResource(Res.string.play)
+                                                MetrolistIcons.Rounded.Repeat
                                             },
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
+                                            contentDescription = stringResource(Res.string.repeat),
+                                            tint =
+                                                if (PlayerState.repeatMode != RepeatMode.OFF) {
+                                                    colorScheme.primary
+                                                } else {
+                                                    colorScheme.onSurfaceVariant
+                                                },
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
                                 }
                             }
+                        }
 
-                            Spacer(Modifier.width(4.dp))
-
-                            FilledTonalButton(
-                                onClick = { PlayerState.skipNext() },
-                                shapes = ButtonDefaults.shapes(shape = RoundedCornerShape(18.dp)),
-                                interactionSource = nextInteractionSource,
+                        val songCard: @Composable () -> Unit = {
+                            val expandLabel = stringResource(Res.string.expand)
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
                                 colors =
-                                    ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = colorScheme.surfaceContainerHighest,
-                                        contentColor = colorScheme.onSurface,
+                                    CardDefaults.cardColors(
+                                        containerColor = colorScheme.primaryContainer.copy(alpha = 0.9f),
                                     ),
-                                contentPadding = PaddingValues(horizontal = 0.dp),
-                                modifier = Modifier.height(36.dp).width(36.dp),
+                                modifier = Modifier.weight(1.5f),
                             ) {
-                                Icon(MetrolistIcons.Rounded.SkipNext, stringResource(Res.string.next), modifier = Modifier.size(18.dp))
+                                Column {
+                                    Row(
+                                        modifier =
+                                            Modifier.padding(
+                                                start = 8.dp,
+                                                end = 8.dp,
+                                                top = 8.dp,
+                                                bottom = 4.dp,
+                                            ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        DesktopPlayerVisibility(visible = !PlayerState.isExpanded) {
+                                            Box(
+                                                modifier =
+                                                    Modifier
+                                                        .songThumbSize(
+                                                            currentTrack,
+                                                            32.dp,
+                                                        ).clip(RoundedCornerShape(8.dp))
+                                                        .clickable(role = Role.Button, onClick = PlayerState::enterExpanded)
+                                                        .semantics { contentDescription = expandLabel },
+                                            ) {
+                                                AsyncImage(
+                                                    url = PlayerState.currentArtworkUrl ?: "",
+                                                    artworkPreview = PlayerState.artworkPreview,
+                                                    modifier =
+                                                        Modifier
+                                                            .fillMaxSize()
+                                                            .desktopPlayerArtwork(currentTrack.id),
+                                                )
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.Center,
+                                        ) {
+                                            Text(
+                                                currentTrack.title,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = colorScheme.onPrimaryContainer,
+                                                modifier =
+                                                    Modifier.playbackMarquee(
+                                                        iterations = if (UiState.videoFullscreenObscuresPlayer) 0 else 1,
+                                                    ),
+                                            )
+                                            Text(
+                                                currentTrack.artists.displayNames(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                                                modifier =
+                                                    Modifier.playbackMarquee(
+                                                        iterations = if (UiState.videoFullscreenObscuresPlayer) 0 else 1,
+                                                    ),
+                                            )
+                                        }
+                                    }
+                                    TopBarPlaybackProgress(colorScheme.onPrimaryContainer)
+                                }
                             }
+                        }
 
-                            if (!isWindowTight) {
-                                Spacer(Modifier.width(4.dp))
-
+                        val actionButtons: @Composable () -> Unit = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val isLyricsOpen = UiState.showLyricsDrawer
                                 IconButton(
-                                    onClick = { PlayerState.cycleRepeatMode() },
-                                    modifier = Modifier.size(40.dp).semantics { stateDescription = repeatStateDescription },
+                                    onClick = {
+                                        LyricsState.toggleLyricsDrawer()
+                                    },
+                                    modifier = Modifier.size(40.dp),
                                     shapes = IconButtonDefaults.shapes(),
                                 ) {
                                     Icon(
-                                        if (PlayerState.repeatMode == RepeatMode.ONE) {
-                                            MetrolistIcons.Rounded.RepeatOne
-                                        } else {
-                                            MetrolistIcons.Rounded.Repeat
-                                        },
-                                        contentDescription = stringResource(Res.string.repeat),
+                                        MetrolistIcons.Outlined.FormatAlignCenter,
+                                        contentDescription = stringResource(Res.string.lyrics),
+                                        tint = if (isLyricsOpen) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+
+                                val isQueueOpen = UiState.showPersistentPlayerDrawer
+                                IconButton(
+                                    onClick = UiState::togglePersistentPlayerDrawer,
+                                    modifier = Modifier.size(40.dp),
+                                    shapes = IconButtonDefaults.shapes(),
+                                ) {
+                                    Icon(
+                                        MetrolistIcons.AutoMirrored.Outlined.QueueMusic,
+                                        contentDescription = stringResource(Res.string.queue),
+                                        tint = if (isQueueOpen) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+
+                                val isDeviceConnectActive =
+                                    UiState.showDeviceConnectPanel || deviceConnectState.sessionId != null
+                                IconButton(
+                                    onClick = UiState::toggleDeviceConnectPanel,
+                                    modifier = Modifier.size(40.dp),
+                                    shapes = IconButtonDefaults.shapes(),
+                                ) {
+                                    Icon(
+                                        imageVector =
+                                            if (isDeviceConnectActive) {
+                                                MetrolistIcons.Filled.Devices
+                                            } else {
+                                                MetrolistIcons.Outlined.Devices
+                                            },
+                                        contentDescription = stringResource(Res.string.device_connect_title),
                                         tint =
-                                            if (PlayerState.repeatMode != RepeatMode.OFF) {
+                                            if (isDeviceConnectActive) {
                                                 colorScheme.primary
                                             } else {
                                                 colorScheme.onSurfaceVariant
@@ -527,205 +660,68 @@ fun DesktopWindowScope.TopBarWithPlayer(
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
-                            }
-                        }
-                    }
 
-                    val songCard: @Composable () -> Unit = {
-                        val expandLabel = stringResource(Res.string.expand)
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors =
-                                CardDefaults.cardColors(
-                                    containerColor = colorScheme.primaryContainer.copy(alpha = 0.9f),
-                                ),
-                            modifier = Modifier.weight(1.5f),
-                        ) {
-                            Column {
-                                Row(
-                                    modifier =
-                                        Modifier.padding(
-                                            start = 8.dp,
-                                            end = 8.dp,
-                                            top = 8.dp,
-                                            bottom = 4.dp,
-                                        ),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                IconButton(
+                                    onClick = toggleWindowFullscreen,
+                                    modifier = Modifier.size(40.dp),
+                                    shapes = IconButtonDefaults.shapes(),
                                 ) {
-                                    DesktopPlayerVisibility(visible = !PlayerState.isExpanded) {
-                                        Box(
-                                            modifier =
-                                                Modifier
-                                                    .songThumbSize(
-                                                        currentTrack,
-                                                        32.dp,
-                                                    ).clip(RoundedCornerShape(uiEnhanced(4.dp, 8.dp)))
-                                                    .clickable(role = Role.Button, onClick = PlayerState::enterExpanded)
-                                                    .semantics { contentDescription = expandLabel },
-                                        ) {
-                                            AsyncImage(
-                                                url = PlayerState.currentArtworkUrl ?: "",
-                                                artworkPreview = PlayerState.artworkPreview,
-                                                modifier =
-                                                    Modifier
-                                                        .fillMaxSize()
-                                                        .desktopPlayerArtwork(currentTrack.id),
-                                            )
-                                        }
-                                    }
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.Center,
-                                    ) {
-                                        Text(
-                                            currentTrack.title,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            color = colorScheme.onPrimaryContainer,
-                                            modifier =
-                                                Modifier.playbackMarquee(
-                                                    iterations = if (UiState.videoFullscreenObscuresPlayer) 0 else 1,
-                                                ),
-                                        )
-                                        Text(
-                                            currentTrack.artists.joinToString { it.displayName },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            color = colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-                                            modifier =
-                                                Modifier.playbackMarquee(
-                                                    iterations = if (UiState.videoFullscreenObscuresPlayer) 0 else 1,
-                                                ),
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector =
+                                            if (UiState.isPlayerExpanded) {
+                                                MetrolistIcons.Outlined.FullscreenExit
+                                            } else {
+                                                MetrolistIcons.Outlined.Fullscreen
+                                            },
+                                        contentDescription =
+                                            if (UiState.isPlayerExpanded) {
+                                                stringResource(
+                                                    Res.string.exit_fullscreen,
+                                                )
+                                            } else {
+                                                stringResource(Res.string.fullscreen)
+                                            },
+                                        tint = colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
                                 }
-                                TopBarPlaybackProgress(colorScheme.onPrimaryContainer)
                             }
                         }
-                    }
 
-                    val actionButtons: @Composable () -> Unit = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            val isLyricsOpen = UiState.showLyricsDrawer
-                            IconButton(
-                                onClick = {
-                                    LyricsState.toggleLyricsDrawer()
-                                },
-                                modifier = Modifier.size(40.dp),
-                                shapes = IconButtonDefaults.shapes(),
-                            ) {
-                                Icon(
-                                    MetrolistIcons.Outlined.FormatAlignCenter,
-                                    contentDescription = stringResource(Res.string.lyrics),
-                                    tint = if (isLyricsOpen) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                        if (swapControls) {
+                            songCard()
+                            if (!isListenTogetherGuest) {
+                                controlsRow()
                             }
-
-                            val isQueueOpen = UiState.showPersistentPlayerDrawer
-                            IconButton(
-                                onClick = UiState::togglePersistentPlayerDrawer,
-                                modifier = Modifier.size(40.dp),
-                                shapes = IconButtonDefaults.shapes(),
-                            ) {
-                                Icon(
-                                    MetrolistIcons.AutoMirrored.Outlined.QueueMusic,
-                                    contentDescription = stringResource(Res.string.queue),
-                                    tint = if (isQueueOpen) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                            actionButtons()
+                        } else {
+                            if (!isListenTogetherGuest) {
+                                controlsRow()
                             }
-
-                            val isDeviceConnectActive =
-                                UiState.showDeviceConnectPanel || deviceConnectState.sessionId != null
-                            IconButton(
-                                onClick = UiState::toggleDeviceConnectPanel,
-                                modifier = Modifier.size(40.dp),
-                                shapes = IconButtonDefaults.shapes(),
-                            ) {
-                                Icon(
-                                    imageVector =
-                                        if (isDeviceConnectActive) {
-                                            MetrolistIcons.Filled.Devices
-                                        } else {
-                                            MetrolistIcons.Outlined.Devices
-                                        },
-                                    contentDescription = stringResource(Res.string.device_connect_title),
-                                    tint =
-                                        if (isDeviceConnectActive) {
-                                            colorScheme.primary
-                                        } else {
-                                            colorScheme.onSurfaceVariant
-                                        },
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-
-                            IconButton(
-                                onClick = toggleWindowFullscreen,
-                                modifier = Modifier.size(40.dp),
-                                shapes = IconButtonDefaults.shapes(),
-                            ) {
-                                Icon(
-                                    imageVector =
-                                        if (UiState.isPlayerExpanded) {
-                                            MetrolistIcons.Outlined.FullscreenExit
-                                        } else {
-                                            MetrolistIcons.Outlined.Fullscreen
-                                        },
-                                    contentDescription =
-                                        if (UiState.isPlayerExpanded) {
-                                            stringResource(
-                                                Res.string.exit_fullscreen,
-                                            )
-                                        } else {
-                                            stringResource(Res.string.fullscreen)
-                                        },
-                                    tint = colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
+                            songCard()
+                            Spacer(Modifier.width(4.dp))
+                            actionButtons()
                         }
-                    }
-
-                    if (swapControls) {
-                        songCard()
-                        if (!isListenTogetherGuest) {
-                            controlsRow()
-                        }
-                        actionButtons()
-                    } else {
-                        if (!isListenTogetherGuest) {
-                            controlsRow()
-                        }
-                        songCard()
-                        Spacer(Modifier.width(4.dp))
-                        actionButtons()
                     }
                 }
-            } else {
-                Spacer(Modifier.weight(2f))
-            }
-
-            Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PlaylistImportProgressIndicator()
+            },
+            end = {
+                if (!UiState.showSettings) {
+                    PlaylistImportProgressIndicator()
+                }
                 ExpressiveDownloadIndicatorPill(colorScheme)
-            }
-        }
+                AccountMenuButton(
+                    showAccountMenu = showAccountPanel,
+                    onToggleAccountMenu = { showAccountPanel = !showAccountPanel },
+                    onDismissAccountMenu = { showAccountPanel = false },
+                    colorScheme = colorScheme,
+                )
+            },
+        )
     }
 
     if (isMacOS && !Settings.shared.enableSystemWindowFrame) {
-        MacTitleBarChrome(colorScheme = colorScheme, content = titlebarContent2)
+        titlebarContent2()
     } else if (OsUtil.isLinux) {
         WindowDragHandle(
             isMaximized = UiState.isMaximized,
@@ -740,25 +736,76 @@ fun DesktopWindowScope.TopBarWithPlayer(
 }
 
 /**
- * macOS draws the traffic lights at the physical left edge, so the reserved space must stay on the left even when the
- * app layout is right-to-left. Only this chrome row is forced to LTR; the title bar content keeps the app direction.
+ * Lays out the title bar so [center] sits in the middle of the whole window, not of the space left
+ * beside the window buttons. The center moves aside only when [start] or [end] would overlap it.
  */
 @Composable
-private fun MacTitleBarChrome(
-    colorScheme: ColorScheme,
-    content: @Composable () -> Unit,
+private fun TitleBarLayout(
+    background: Color,
+    start: @Composable RowScope.() -> Unit,
+    center: @Composable () -> Unit,
+    end: @Composable RowScope.() -> Unit,
+    startSpacing: Dp = 0.dp,
 ) {
-    val contentDirection = LocalLayoutDirection.current
-    val trafficLightOffset = if (UiState.isNativeFullscreen) 0.dp else 78.dp
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(DesktopTitleBarHeight).background(colorScheme.surfaceContainer),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (trafficLightOffset > 0.dp) Spacer(Modifier.width(trafficLightOffset))
-            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                CompositionLocalProvider(LocalLayoutDirection provides contentDirection, content = content)
-            }
+    val captionInsets = LocalCaptionBarInsets.current
+    val trafficLightInset =
+        if (OsUtil.isMac && !Settings.shared.enableSystemWindowFrame && !UiState.isNativeFullscreen) 78.dp else 0.dp
+    Layout(
+        contents =
+            listOf(
+                {
+                    Row(
+                        modifier = Modifier.fillMaxHeight(),
+                        horizontalArrangement = Arrangement.spacedBy(startSpacing),
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = start,
+                    )
+                },
+                { Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.Center) { center() } },
+                {
+                    Row(
+                        modifier = Modifier.fillMaxHeight(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = end,
+                    )
+                },
+            ),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(DesktopTitleBarHeight)
+                .background(background),
+    ) { (startMeasurables, centerMeasurables, endMeasurables), constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val edgePadding = 8.dp.roundToPx()
+        val leftInset = trafficLightInset.roundToPx() + edgePadding
+        val rightInset = captionInsets.getRight(this, layoutDirection) + edgePadding
+        val usableWidth = (width - leftInset - rightInset).coerceAtLeast(0)
+        // Same budget as the old 1:2:1 weights: half the usable width for the center, a quarter per side.
+        val centerPlaceable =
+            centerMeasurables.first().measure(
+                Constraints(maxWidth = usableWidth / 2, minHeight = height, maxHeight = height),
+            )
+        val sideConstraints =
+            Constraints(maxWidth = (usableWidth - centerPlaceable.width) / 2, minHeight = height, maxHeight = height)
+        val startPlaceable = startMeasurables.first().measure(sideConstraints)
+        val endPlaceable = endMeasurables.first().measure(sideConstraints)
+        // Window insets are physical, so place in physical coordinates and swap the groups for RTL.
+        val isRtl = layoutDirection == LayoutDirection.Rtl
+        val leftPlaceable = if (isRtl) endPlaceable else startPlaceable
+        val rightPlaceable = if (isRtl) startPlaceable else endPlaceable
+        val leftEdge = leftInset + leftPlaceable.width
+        val rightEdge = width - rightInset - rightPlaceable.width
+        val centerX =
+            ((width - centerPlaceable.width) / 2)
+                .coerceAtMost(rightEdge - centerPlaceable.width)
+                .coerceAtLeast(leftEdge)
+
+        layout(width, height) {
+            leftPlaceable.place(leftInset, 0)
+            rightPlaceable.place(rightEdge, 0)
+            centerPlaceable.place(centerX, 0)
         }
     }
 }
@@ -772,6 +819,54 @@ fun TopBarRefreshButton(onRefresh: (() -> Unit)?) {
             contentDescription = stringResource(Res.string.refresh),
             modifier = Modifier.size(20.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun TopBarNavigationButtons(
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+) {
+    TopBarNavigationButton(
+        icon = MetrolistIcons.AutoMirrored.Filled.ArrowBack,
+        contentDescription = stringResource(Res.string.go_back),
+        enabled = canGoBack,
+        onClick = onBack,
+    )
+    TopBarNavigationButton(
+        icon = MetrolistIcons.AutoMirrored.Filled.ArrowForward,
+        contentDescription = stringResource(Res.string.go_forward),
+        enabled = canGoForward,
+        onClick = onForward,
+    )
+}
+
+@Composable
+private fun TopBarNavigationButton(
+    icon: ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(40.dp),
+        shapes = IconButtonDefaults.shapes(),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(20.dp),
+            tint =
+                if (enabled) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                },
         )
     }
 }
@@ -885,14 +980,15 @@ fun M3ExpressiveSearchBar(
         onDispose { UiState.isInlineSearchAvailable = false }
     }
 
-    LaunchedEffect(UiState.focusInlineSearchTrigger) {
-        if (UiState.focusInlineSearchTrigger > 0) {
-            if (isSearchFocused) {
-                isSearchFocused = false
-                requestBackgroundFocus()
-            } else {
-                focusRequester.requestFocus()
-            }
+    val searchTrigger = UiState.focusInlineSearchTrigger
+    val initialSearchTrigger = remember { searchTrigger }
+    LaunchedEffect(searchTrigger) {
+        if (searchTrigger == initialSearchTrigger) return@LaunchedEffect
+        if (isSearchFocused && textFieldState.text.isEmpty()) {
+            isSearchFocused = false
+            requestBackgroundFocus()
+        } else if (isSearchFocused || focusRequester.requestFocus()) {
+            textFieldState.edit { selectAll() }
         }
     }
 
@@ -924,25 +1020,11 @@ fun M3ExpressiveSearchBar(
         targetValue = if (isSearchFocused) searchWidth + 36.dp else searchWidth,
         animationSpec = spring(dampingRatio = 0.75f, stiffness = 350f),
     )
-    val containerColor by animateColorAsState(
-        targetValue = if (isSearchFocused) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f),
-    )
-    val borderColor by animateColorAsState(
-        targetValue =
-            if (isSearchFocused) {
-                colorScheme.outlineVariant.copy(
-                    alpha = 0.5f,
-                )
-            } else {
-                colorScheme.outlineVariant.copy(alpha = 0.25f)
-            },
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f),
-    )
 
     val shortcutBadgeText = if (OsUtil.isMac) "⌘K" else "Ctrl+K"
 
     val searchMusicDesc = stringResource(Res.string.search_music)
+    val searchBarColors = SearchBarDefaults.colors(containerColor = colorScheme.surfaceContainerHigh)
 
     Box(
         modifier =
@@ -957,156 +1039,164 @@ fun M3ExpressiveSearchBar(
                 },
         contentAlignment = Alignment.Center,
     ) {
-        BasicTextField(
-            state = textFieldState,
-            enabled = !PlayerState.isExpanded,
-            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface),
-            modifier =
-                Modifier
-                    .focusRequester(focusRequester)
-                    .fillMaxWidth()
-                    .height(36.dp)
-                    .semantics { contentDescription = searchMusicDesc }
-                    .background(containerColor, CircleShape)
-                    .border(BorderStroke(1.dp, borderColor), CircleShape)
-                    .onFocusChanged {
-                        if (Settings.shared.floatingSearch && it.isFocused) {
-                            // clearFocus() during dismissal can refocus this field before the overlay closes.
-                            if (!UiState.showFloatingSearch) {
-                                UiState.showFloatingSearch = true
-                            }
-                            requestBackgroundFocus()
+        Surface(
+            shape = SearchBarDefaults.inputFieldShape,
+            color = searchBarColors.containerColor,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            BasicTextField(
+                state = textFieldState,
+                enabled = !PlayerState.isExpanded,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface),
+                lineLimits = TextFieldLineLimits.SingleLine,
+                cursorBrush = SolidColor(colorScheme.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                onKeyboardAction = {
+                    val targetQuery =
+                        if (searchText.isEmpty() && selectedIndex in SearchState.searchHistory.indices) {
+                            SearchState.searchHistory[selectedIndex]
                         } else {
-                            isSearchFocused = it.isFocused
-                            onSearchFocusChange(it.isFocused)
-                            UiState.isSearchFocused = it.isFocused
+                            textFieldState.text.toString()
                         }
-                    }.onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyDown) {
-                            val history = SearchState.searchHistory
-                            when (event.key) {
-                                Key.DirectionDown -> {
-                                    if (isSearchFocused && searchText.isEmpty() && history.isNotEmpty()) {
-                                        selectedIndex = (selectedIndex + 1).coerceAtMost(history.size - 1)
-                                        true
-                                    } else {
-                                        false
-                                    }
+                    submitSearch(targetQuery)
+                },
+                modifier =
+                    Modifier
+                        .focusRequester(focusRequester)
+                        .fillMaxWidth()
+                        .height(36.dp)
+                        .semantics { contentDescription = searchMusicDesc }
+                        .onFocusChanged {
+                            if (Settings.shared.floatingSearch && it.isFocused) {
+                                // clearFocus() during dismissal can refocus this field before the overlay closes.
+                                if (!UiState.showFloatingSearch) {
+                                    UiState.showFloatingSearch = true
                                 }
-
-                                Key.DirectionUp -> {
-                                    if (isSearchFocused && searchText.isEmpty() && history.isNotEmpty()) {
-                                        selectedIndex = (selectedIndex - 1).coerceAtLeast(-1)
-                                        true
-                                    } else {
-                                        false
+                                requestBackgroundFocus()
+                            } else {
+                                isSearchFocused = it.isFocused
+                                onSearchFocusChange(it.isFocused)
+                                UiState.isSearchFocused = it.isFocused
+                            }
+                        }.onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown) {
+                                val history = SearchState.searchHistory
+                                when (event.key) {
+                                    Key.DirectionDown -> {
+                                        if (isSearchFocused && searchText.isEmpty() && history.isNotEmpty()) {
+                                            selectedIndex = (selectedIndex + 1).coerceAtMost(history.size - 1)
+                                            true
+                                        } else {
+                                            false
+                                        }
                                     }
-                                }
 
-                                Key.Delete -> {
-                                    if (isSearchFocused && searchText.isEmpty() && selectedIndex in history.indices) {
-                                        SearchState.removeSearchQuery(history[selectedIndex])
-                                        selectedIndex = (selectedIndex - 1).coerceAtLeast(-1)
-                                        true
-                                    } else {
-                                        false
+                                    Key.DirectionUp -> {
+                                        if (isSearchFocused && searchText.isEmpty() && history.isNotEmpty()) {
+                                            selectedIndex = (selectedIndex - 1).coerceAtLeast(-1)
+                                            true
+                                        } else {
+                                            false
+                                        }
                                     }
-                                }
 
-                                Key.Enter -> {
-                                    if (isSearchFocused) {
+                                    Key.Delete -> {
+                                        if (isSearchFocused && searchText.isEmpty() && selectedIndex in history.indices) {
+                                            SearchState.removeSearchQuery(history[selectedIndex])
+                                            selectedIndex = (selectedIndex - 1).coerceAtLeast(-1)
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+
+                                    Key.Enter -> {
                                         val targetQuery =
-                                            if (searchText.isEmpty() &&
-                                                selectedIndex in history.indices
-                                            ) {
+                                            if (searchText.isEmpty() && selectedIndex in history.indices) {
                                                 history[selectedIndex]
                                             } else {
                                                 textFieldState.text.toString()
                                             }
                                         submitSearch(targetQuery)
                                         true
-                                    } else {
+                                    }
+
+                                    Key.Escape -> {
+                                        if (isSearchFocused) {
+                                            isSearchFocused = false
+                                            requestBackgroundFocus()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+
+                                    else -> {
                                         false
                                     }
                                 }
-
-                                Key.Escape -> {
-                                    if (isSearchFocused) {
-                                        isSearchFocused = false
-                                        requestBackgroundFocus()
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                }
-
-                                else -> {
-                                    false
-                                }
+                            } else {
+                                false
+                            }
+                        },
+                decorator = { innerTextField ->
+                    Row(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            MetrolistIcons.Default.Search,
+                            contentDescription = stringResource(Res.string.search),
+                            modifier = Modifier.size(18.dp),
+                            tint = if (isSearchFocused) colorScheme.primary else colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (searchText.isEmpty()) {
+                                Text(
+                                    stringResource(Res.string.search_placeholder),
+                                    color = colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                            innerTextField()
+                        }
+                        if (searchText.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    onSearchChange("")
+                                    SearchState.reset()
+                                },
+                                modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
+                                Icon(
+                                    MetrolistIcons.Default.Close,
+                                    contentDescription = stringResource(Res.string.clear_search),
+                                    modifier = Modifier.size(16.dp),
+                                    tint = colorScheme.onSurfaceVariant,
+                                )
                             }
                         } else {
-                            false
-                        }
-                    },
-            lineLimits = TextFieldLineLimits.SingleLine,
-            cursorBrush = SolidColor(colorScheme.primary),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            onKeyboardAction = { submitSearch(textFieldState.text.toString()) },
-            decorator = { innerTextField ->
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        MetrolistIcons.Default.Search,
-                        contentDescription = stringResource(Res.string.search),
-                        modifier = Modifier.size(18.dp),
-                        tint = if (isSearchFocused) colorScheme.primary else colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (searchText.isEmpty()) {
-                            Text(
-                                stringResource(Res.string.search_placeholder),
-                                color = colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                        innerTextField()
-                    }
-                    if (searchText.isNotEmpty()) {
-                        IconButton(
-                            onClick = {
-                                onSearchChange("")
-                                SearchState.reset()
-                            },
-                            modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
-                            shapes = IconButtonDefaults.shapes(),
-                        ) {
-                            Icon(
-                                MetrolistIcons.Default.Close,
-                                contentDescription = stringResource(Res.string.clear_search),
-                                modifier = Modifier.size(16.dp),
-                                tint = colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    } else {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = colorScheme.surfaceContainerHighest.copy(alpha = 0.7f),
-                            modifier = Modifier.padding(start = 6.dp),
-                        ) {
-                            Text(
-                                text = shortcutBadgeText,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium, fontSize = 11.sp),
-                                color = colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = colorScheme.surfaceContainerHighest.copy(alpha = 0.7f),
+                                modifier = Modifier.padding(start = 6.dp),
+                            ) {
+                                Text(
+                                    text = shortcutBadgeText,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium, fontSize = 11.sp),
+                                    color = colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
                         }
                     }
-                }
-            },
-        )
+                },
+            )
+        }
 
         DropdownMenu(
             expanded = !PlayerState.isExpanded && isSearchFocused && SearchState.searchHistory.isNotEmpty() && searchText.isEmpty(),
@@ -1363,7 +1453,7 @@ fun ExpressiveDownloadIndicatorPill(
                                     Text(
                                         songTitle,
                                         style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1,
+                                        maxLines = if (Settings.shared.multilineSongTitles) 3 else 1,
                                         overflow = TextOverflow.Ellipsis,
                                         color = colorScheme.onSurface,
                                         modifier = Modifier.weight(1f),

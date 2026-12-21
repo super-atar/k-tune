@@ -41,6 +41,7 @@ import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.state.SongMetadataState
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.PlayerMenuAction
+import com.metrolist.shared.ui.components.isDislikedAsState
 import com.metrolist.shared.ui.components.rememberModalSheetState
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.menu.EditSongDialog
@@ -79,10 +80,10 @@ fun SongMenu(
     removeLabel: String? = null,
     onRefetch: (() -> Unit)? = null,
     onShowInfo: (() -> Unit)? = null,
-    leadingPrimaryActions: List<PlayerMenuAction> = emptyList(),
-    trailingPrimaryActions: List<PlayerMenuAction> = emptyList(),
+    entryActions: List<PlayerMenuAction> = emptyList(),
     showEditAction: Boolean = true,
     onHideFromLibrary: (() -> Unit)? = null,
+    additionalActions: List<PlayerMenuAction> = emptyList(),
 ) {
     val suggestedToHostText = stringResource(Res.string.suggested_to_host)
 
@@ -125,7 +126,7 @@ fun SongMenu(
             deleteUploadAction = rememberDeleteUploadAction(song, database, onDismiss),
             onDismiss = { if (!downloadAction.isConfirming()) onDismiss() },
             isLiked = isLiked,
-            isDisliked = SongLikeState.isDisliked(song.id),
+            isDisliked = SongLikeState.isDislikedAsState(song.id),
             isGuest = isGuest,
             isPinned = speedDialToggle.isPinned,
             downloadState =
@@ -179,6 +180,7 @@ fun SongMenu(
             onPlayNext = onPlayNext,
             onAddToQueue = onAddToQueue,
             onTogglePin = speedDialToggle.toggle,
+            pinMoves = speedDialToggle.moves,
             onDownload = downloadAction.invoke,
             onBlockArtist =
                 song.artists.firstOrNull { it.id != null }?.let { artist ->
@@ -199,8 +201,7 @@ fun SongMenu(
             onEdit = if (showEditAction) ({ showEditDialog = true }) else null,
             onGoToArtist = onGoToArtist,
             onGoToAlbum = onGoToAlbum,
-            leadingPrimaryActions = leadingPrimaryActions,
-            trailingPrimaryActions = trailingPrimaryActions,
+            entryActions = entryActions,
             additionalActions =
                 listOfNotNull(
                     onRefetch?.let {
@@ -213,12 +214,12 @@ fun SongMenu(
                             onDismiss()
                         }
                     },
-                ),
+                ) + additionalActions,
         )
     if (showDetails) {
         SongDetailsSheet(song = song, onDismiss = onDismiss)
     } else if (showEditDialog) {
-        val effectiveSong = SongMetadataState.apply(song)
+        val effectiveSong = SongMetadataState.displayed(song)
         EditSongDialog(
             title = effectiveSong.title,
             artist =

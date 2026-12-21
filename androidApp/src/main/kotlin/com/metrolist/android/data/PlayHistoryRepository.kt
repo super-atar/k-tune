@@ -1,9 +1,6 @@
 package com.metrolist.android.data
 
-import androidx.room3.useReaderConnection
-import androidx.sqlite.SQLiteStatement
 import com.metrolist.shared.api.lastfm.LastFmListen
-import com.metrolist.shared.db.HISTORY_SNAPSHOT_ARTIST_MATCH_SQL
 import com.metrolist.shared.db.HistoryCursor
 import com.metrolist.shared.db.HistoryStatGroup
 import com.metrolist.shared.db.MusicDatabase
@@ -15,6 +12,7 @@ import com.metrolist.shared.db.entities.RelatedSongMap
 import com.metrolist.shared.db.historyArtistStatistics
 import com.metrolist.shared.db.historySongStatistics
 import com.metrolist.shared.db.historyStatisticsSnapshot
+import com.metrolist.shared.db.localUtcOffsetMinutes
 import com.metrolist.shared.db.parseHistoryDate
 import com.metrolist.shared.db.recentVisibleHistory
 import com.metrolist.shared.db.refreshYouTubeHistory
@@ -30,7 +28,6 @@ import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.SortDirection
 import com.metrolist.shared.model.isNonMusicalVideo
 import com.metrolist.shared.model.isPodcast
-import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import kotlinx.coroutines.CancellationException
@@ -41,8 +38,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import timber.log.Timber
 import java.util.Locale
 import kotlin.time.Instant
@@ -84,57 +79,11 @@ data class HistoryArtistStat(
     val thumbnailUrl: String?,
 )
 
-data class AccountOverview(
-    val totalSongs: Int,
-    val totalPlaylists: Int,
-    val totalPlayTimeMs: Long,
-)
-
 class PlayHistoryRepository(
     private val database: MusicDatabase,
     private val dao: DatabaseDao,
 ) {
     private val relatedSongsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    private data class SqlFilter(
-        val sql: String,
-        val args: List<Any?> = emptyList(),
-    )
-
-    private fun visibleHistoryFilter(songColumn: String = "e.songId"): SqlFilter {
-        val clauses = mutableListOf<String>()
-        val args = mutableListOf<Any?>()
-
-        val songIds = BlockedContent.songIds().toList()
-        if (songIds.isNotEmpty()) {
-            clauses += "$songColumn NOT IN (${placeholders(songIds.size)})"
-            args.addAll(songIds)
-        }
-
-        BlockedContent.artists().map { it.name.trim() }.filter(String::isNotBlank).forEach { name ->
-            clauses +=
-                "NOT EXISTS (SELECT 1 FROM history_snapshot blocked_snapshot WHERE blocked_snapshot.eventId = e.id AND $HISTORY_SNAPSHOT_ARTIST_MATCH_SQL)"
-            args += Json.encodeToString(name)
-            args += name
-        }
-
-        val artistIds = BlockedContent.artistIds().toList()
-        if (artistIds.isNotEmpty()) {
-            val artistPlaceholders = placeholders(artistIds.size)
-            clauses +=
-                "NOT EXISTS (SELECT 1 FROM song_artist_map blocked_sam " +
-                "WHERE blocked_sam.songId = $songColumn AND blocked_sam.artistId IN ($artistPlaceholders) " +
-                "AND NOT EXISTS (SELECT 1 FROM history_snapshot WHERE eventId = e.id))"
-            args.addAll(artistIds)
-        }
-
-        return SqlFilter(
-            sql = clauses.takeIf { it.isNotEmpty() }?.joinToString(prefix = " AND ", separator = " AND ").orEmpty(),
-            args = args,
-        )
-    }
-
-    private fun placeholders(count: Int): String = List(count) { "?" }.joinToString(",")
 
     suspend fun getRecentHistory(
         limit: Int = 500,
@@ -217,34 +166,24 @@ class PlayHistoryRepository(
             }
         }
 
-    suspend fun getAccountOverview(): AccountOverview =
-        withContext(Dispatchers.IO) {
-            val filter = visibleHistoryFilter()
-            AccountOverview(
-                totalSongs = queryInt("SELECT COUNT(*) FROM song WHERE inLibrary IS NOT NULL"),
-                totalPlaylists = queryInt("SELECT COUNT(*) FROM playlist WHERE bookmarkedAt IS NOT NULL OR isLocal = 1"),
-                totalPlayTimeMs =
-                    queryLong(
-                        "SELECT COALESCE(SUM(CASE WHEN e.playTimeKnown = 1 THEN e.playTime ELSE 0 END), 0) FROM event e WHERE 1 = 1 ${filter.sql}",
-                        filter.args.toTypedArray(),
-                    ),
-            )
-        }
-
     suspend fun recordLocalPlay(
         song: SongItem,
         playTimeMs: Long,
     ) = withContext(Dispatchers.IO) {
         if (song.id.isBlank()) return@withContext
+        val playedAt = System.currentTimeMillis()
+        val utcOffsetMinutes = localUtcOffsetMinutes(playedAt)
         database.withDatabaseTransaction {
             dao.upsertHistorySong(song)
             dao.incrementTotalPlayTime(song.id, playTimeMs)
             dao.insert(
                 Event(
                     songId = song.id,
-                    timestamp = Instant.fromEpochMilliseconds(System.currentTimeMillis()).toLocalDateTime(TimeZone.UTC),
+                    timestamp = Instant.fromEpochMilliseconds(playedAt).toLocalDateTime(TimeZone.UTC),
                     playTime = playTimeMs,
                     source = "LOCAL",
+                    utcOffsetMinutes = utcOffsetMinutes,
+                    playlistId = song.queuePlaylistId,
                 ),
             )
         }
@@ -317,32 +256,6 @@ class PlayHistoryRepository(
     suspend fun syncFromYouTubeHistory() = withContext(Dispatchers.IO) { database.syncYouTubeHistory(::parseRemoteDate) }
 
     suspend fun refreshFromYouTubeHistory() = withContext(Dispatchers.IO) { database.refreshYouTubeHistory(::parseRemoteDate) }
-
-    private suspend fun <T> query(
-        sql: String,
-        args: Array<out Any?>,
-        block: (SQLiteStatement) -> T,
-    ): T =
-        database.useReaderConnection { connection ->
-            connection.usePrepared(sql) { statement ->
-                args.forEachIndexed { index, value ->
-                    when (value) {
-                        null -> statement.bindNull(index + 1)
-                        is String -> statement.bindText(index + 1, value)
-                        is Number -> statement.bindLong(index + 1, value.toLong())
-                        else -> error("Unsupported history query argument")
-                    }
-                }
-                block(statement)
-            }
-        }
-
-    private suspend fun queryInt(sql: String): Int = query(sql, emptyArray<Any?>()) { c -> if (c.step()) c.getInt(0) else 0 }
-
-    private suspend fun queryLong(
-        sql: String,
-        args: Array<out Any?>,
-    ): Long = query(sql, args) { c -> if (c.step()) c.getLong(0) else 0L }
 
     private fun parseRemoteDate(
         playedText: String,

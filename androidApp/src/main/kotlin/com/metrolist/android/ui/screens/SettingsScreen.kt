@@ -9,11 +9,9 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -27,7 +25,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -52,6 +49,8 @@ import com.metrolist.android.playback.PlayerConnection
 import com.metrolist.android.spotifyimport.SpotifyLoginScreen
 import com.metrolist.android.spotifyimport.androidSpotifyImportManager
 import com.metrolist.android.ui.component.rememberMetroEqProfilePicker
+import com.metrolist.android.ui.components.AppIconSelectorDialog
+import com.metrolist.android.ui.components.getRegionFilteredAppIcons
 import com.metrolist.android.ui.download.rememberDownloadPermissionGate
 import com.metrolist.android.ui.player.CanvasCache
 import com.metrolist.android.ui.screens.settings.AndroidAboutScreen
@@ -69,6 +68,9 @@ import com.metrolist.android.utils.AppIcon
 import com.metrolist.android.utils.IconUtils
 import com.metrolist.android.utils.QuickFontManager
 import com.metrolist.android.utils.SentryManager
+import com.metrolist.android.utils.isAndroidCrashReportingAvailable
+import com.metrolist.android.utils.launchSafely
+import com.metrolist.android.utils.startActivitySafely
 import com.metrolist.android.viewmodels.HomeViewModel
 import com.metrolist.android.viewmodels.SearchViewModel
 import com.metrolist.shared.generated.resources.Res
@@ -151,6 +153,9 @@ fun SettingsScreen(
     val miniPlayerInset = LocalMiniPlayerBottomInset.current
     val appUpdateState by AppUpdateManager.state.collectAsState()
     val configuration = LocalConfiguration.current
+    var availableAppIcons by remember(context, configuration) {
+        mutableStateOf(getRegionFilteredAppIcons(context))
+    }
     val systemLocale = remember(configuration) { AppLocale.systemLocale(context) }
     val systemDefaultLabel = stringResource(Res.string.app_language_system)
     val contentLanguageChoices = rememberAppLanguageChoices()
@@ -176,19 +181,28 @@ fun SettingsScreen(
         remember(contentLanguageChoices, deviceLanguageLabel) {
             listOf(SettingsChoice("device", deviceLanguageLabel)) + contentLanguageChoices.drop(1)
         }
+
+    fun applyAppIcon(icon: AppIcon) {
+        SharedPreferences.shared.appIcon = icon.name
+        IconUtils.setIcon(context, icon)
+    }
+    var showAppIconDialog by remember { mutableStateOf(false) }
+    if (showAppIconDialog) {
+        AppIconSelectorDialog(
+            availableIcons = availableAppIcons,
+            currentIcon = AppIcon.fromPreference(SharedPreferences.shared.appIcon),
+            onDismiss = { showAppIconDialog = false },
+            onApply = { icon ->
+                applyAppIcon(icon)
+                showAppIconDialog = false
+            },
+        )
+    }
     val appIconChoices =
-        AppIcon.entries.map { icon ->
+        availableAppIcons.map { icon ->
             SettingsChoice(
                 id = icon.name,
                 label = stringResource(icon.labelRes),
-                preview = {
-                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp))) {
-                        icon.previewBackgroundRes?.let { background ->
-                            Image(painterResource(background), contentDescription = null, modifier = Modifier.matchParentSize())
-                        }
-                        Image(painterResource(icon.previewRes), contentDescription = null, modifier = Modifier.matchParentSize())
-                    }
-                },
             )
         }
     val customFontFile = SharedPreferences.shared.androidCustomFontFile
@@ -248,7 +262,7 @@ fun SettingsScreen(
                 title = stringResource(Res.string.app_font_choose),
                 description = if (hasCustomFont) SharedPreferences.shared.androidCustomFontName else importCustomFontLabel,
                 onClick = {
-                    fontPicker.launch(arrayOf("*/*"))
+                    fontPicker.launchSafely(context, arrayOf("*/*"))
                 },
             ),
         )
@@ -323,10 +337,13 @@ fun SettingsScreen(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, configuration) {
         val observer =
             LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) updateStorageStats()
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    updateStorageStats()
+                    availableAppIcons = getRegionFilteredAppIcons(context)
+                }
             }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -376,7 +393,7 @@ fun SettingsScreen(
             }
         }
         val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
-        if (fallback.resolveActivity(context.packageManager) != null) context.startActivity(fallback)
+        context.startActivitySafely(fallback)
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -424,6 +441,7 @@ fun SettingsScreen(
                     availablePages = availablePages,
                     initialPage = initialPage,
                     externalPages = setOf(SettingsPageId.SUPPORTED_LINKS),
+                    crashReportingAvailable = isAndroidCrashReportingAvailable(),
                     onPageChanged = { page ->
                         if (page != currentPage) {
                             currentPage?.let(pageViewModels::clearKey)
@@ -449,6 +467,10 @@ fun SettingsScreen(
                             SettingsHostChoice.LYRICS_TARGET_LANGUAGE to lyricsTargetLanguageChoices,
                             SettingsHostChoice.APP_ICON to appIconChoices,
                         ),
+                    onAppIconClick = {
+                        availableAppIcons = getRegionFilteredAppIcons(context)
+                        showAppIconDialog = true
+                    },
                     onHostChoiceSelected = { choice, selected ->
                         when (choice) {
                             SettingsHostChoice.CONTENT_LANGUAGE -> {
@@ -472,9 +494,7 @@ fun SettingsScreen(
                             }
 
                             SettingsHostChoice.APP_ICON -> {
-                                val icon = AppIcon.fromPreference(selected)
-                                SharedPreferences.shared.appIcon = icon.name
-                                IconUtils.setIcon(context, icon)
+                                applyAppIcon(AppIcon.fromPreference(selected))
                             }
 
                             SettingsHostChoice.ARTIST_ICON_SOURCE,
@@ -574,6 +594,14 @@ fun SettingsScreen(
                                     requireDownloadNotifications { SharedPreferences.shared.autoDownloadSavedCollections = true }
                                 } else {
                                     SharedPreferences.shared.autoDownloadSavedCollections = false
+                                }
+                            }
+
+                            SettingsChangeEffect.AUTO_DOWNLOAD_PLAYLIST_ADDITIONS -> {
+                                if (value == true) {
+                                    requireDownloadNotifications { SharedPreferences.shared.autoDownloadPlaylistAdditions = true }
+                                } else {
+                                    SharedPreferences.shared.autoDownloadPlaylistAdditions = false
                                 }
                             }
 

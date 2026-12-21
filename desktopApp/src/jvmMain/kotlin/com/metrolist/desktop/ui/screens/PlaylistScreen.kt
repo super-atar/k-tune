@@ -63,6 +63,7 @@ import com.metrolist.desktop.utils.readPlaylistCover
 import com.metrolist.innertubex.InnerTubeHttpException
 import com.metrolist.shared.api.PlaylistNotFoundException
 import com.metrolist.shared.api.PlaylistSongAlreadyPresentException
+import com.metrolist.shared.api.YouTubeRepository
 import com.metrolist.shared.api.playlistSongs
 import com.metrolist.shared.api.playlistSuggestions
 import com.metrolist.shared.db.isHistoryPlaylistId
@@ -82,6 +83,7 @@ import com.metrolist.shared.generated.resources.logo
 import com.metrolist.shared.generated.resources.more_options
 import com.metrolist.shared.generated.resources.ok
 import com.metrolist.shared.generated.resources.playlist_cover_update_failed
+import com.metrolist.shared.generated.resources.playlist_cover_updated
 import com.metrolist.shared.generated.resources.playlist_name
 import com.metrolist.shared.generated.resources.playlist_removed_from_youtube
 import com.metrolist.shared.generated.resources.playlist_rename_action
@@ -94,27 +96,33 @@ import com.metrolist.shared.generated.resources.remove_from_playlist
 import com.metrolist.shared.generated.resources.retry
 import com.metrolist.shared.generated.resources.song_already_in_playlist
 import com.metrolist.shared.model.PlaylistItem
-import com.metrolist.shared.model.PlaylistSongSort
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.canEdit
 import com.metrolist.shared.model.filterForPlaylistSearch
+import com.metrolist.shared.model.indexOfPlaylistOccurrence
 import com.metrolist.shared.model.isReordering
 import com.metrolist.shared.model.playlistOccurrenceIdentity
 import com.metrolist.shared.model.playlistOccurrenceKey
 import com.metrolist.shared.model.sortedForPlaylist
+import com.metrolist.shared.playback.fromPlaylist
 import com.metrolist.shared.playlist.PlaylistPartiallyUpdatedException
+import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.HiddenLibraryItems
 import com.metrolist.shared.settings.SavedPlaylistSongSorting
 import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.state.SongMetadataState
 import com.metrolist.shared.ui.components.AlertDialog
 import com.metrolist.shared.ui.components.CollectionHeaderNavigation
 import com.metrolist.shared.ui.components.LoadingScreen
+import com.metrolist.shared.ui.components.PlayerMenuAction
+import com.metrolist.shared.ui.components.PlaylistCoverMethodDialog
 import com.metrolist.shared.ui.components.PlaylistOrderControls
 import com.metrolist.shared.ui.components.PopupContent
 import com.metrolist.shared.ui.components.PopupVisibility
 import com.metrolist.shared.ui.components.SongSelectionControls
 import com.metrolist.shared.ui.components.images.AsyncImage
+import com.metrolist.shared.ui.components.withoutAiLabeled
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.menu.contextMenuAnchor
 import com.metrolist.shared.ui.menu.cursorContextMenu
@@ -156,7 +164,7 @@ fun PlaylistScreen(
         }
     val currentSongs = PlaylistAlbumState.playlistData.playlistSongs()
     val songs = remember(currentSongs) { currentSongs }
-    val suggestions = PlaylistAlbumState.playlistData.playlistSuggestions()
+    val inlineSuggestions = PlaylistAlbumState.playlistData.playlistSuggestions()
     val sorting =
         Settings.shared.playlistSongSorting(
             "playlist:${playlistInfo?.id.orEmpty()}",
@@ -166,11 +174,29 @@ fun PlaylistScreen(
     val sortMode = sorting.sort
     val sortDirection = sorting.direction
     val isEditable = playlistInfo.isUserCreatedPlaylist() && !PlaylistAlbumState.playlistHasMore
+    var remoteSuggestions by remember(playlistInfo?.id) { mutableStateOf<YouTubeRepository.PlaylistSuggestions?>(null) }
+    val loadRemoteSuggestions = !Settings.shared.hidePlaylistRecommendations && isEditable
+    val blockedVersion by BlockedContent.version.collectAsState()
+    // The repository drops blocked songs while fetching, so unblocking needs a new fetch to bring them back.
+    LaunchedEffect(playlistInfo?.id, loadRemoteSuggestions, blockedVersion) {
+        if (loadRemoteSuggestions) {
+            PlaylistAlbumState.getPlaylistSuggestions()?.let { remoteSuggestions = it }
+        }
+    }
+    val suggestions =
+        remember(remoteSuggestions, inlineSuggestions, songs, blockedVersion) {
+            val songIds = songs.mapTo(hashSetOf()) { it.id }
+            BlockedContent.filterSongs(
+                (remoteSuggestions?.songs.orEmpty() + inlineSuggestions).filterNot { it.id in songIds }.distinctBy { it.id },
+                BlockedContent.feedSnapshot(),
+            )
+        }.withoutAiLabeled()
     val reorderMode = sortMode.isReordering(Settings.shared.playlistEditLock, isEditable)
     var searchQuery by remember(playlistInfo?.id) { mutableStateOf("") }
     val selection = rememberSelectionState(playlistInfo?.id)
     val metadataRevision by SongMetadataState.revision.collectAsState()
-    val listeningTimes = if (sortMode == PlaylistSongSort.LISTENING_TIME) SongMetadataState.listeningTimes else emptyMap()
+    val hasMore = PlaylistAlbumState.playlistHasMore
+    val playbackValues = if (hasMore) null else SongMetadataState.playbackValues(sortMode)
     val displayedSongs =
         remember(
             songs,
@@ -179,16 +205,13 @@ fun PlaylistScreen(
             reorderMode,
             searchQuery,
             metadataRevision,
-            listeningTimes,
-            PlaylistAlbumState.playlistHasMore,
+            playbackValues,
         ) {
             val ordered =
-                if (reorderMode ||
-                    PlaylistAlbumState.playlistHasMore
-                ) {
+                if (playbackValues == null || reorderMode) {
                     songs
                 } else {
-                    songs.sortedForPlaylist(sortMode, sortDirection, listeningTimes = listeningTimes)
+                    songs.sortedForPlaylist(sortMode, sortDirection, playbackValues = playbackValues)
                 }
             ordered.filterForPlaylistSearch(searchQuery)
         }
@@ -208,7 +231,7 @@ fun PlaylistScreen(
     val listState = HomeState.rememberListState("playlist_${playlistInfo?.id ?: "unknown"}")
 
     val playlistMenu = rememberCursorContextMenuState()
-    var menuSong by remember { mutableStateOf<SongItem?>(null) }
+    var menuSong by remember { mutableStateOf<Pair<SongItem, String?>?>(null) }
 
     val playlistActionsMenu = rememberCursorContextMenuState()
     val coverScope = rememberCoroutineScope()
@@ -235,9 +258,16 @@ fun PlaylistScreen(
     val isLocal = playlistInfo?.isLocal == true || playlistInfo?.id?.startsWith("LP") == true
     val canRemoveFromLibrary = !isLocal && (PlaylistAlbumState.isPlaylistBookmarked || isEditable)
     val canEditSingle = playlistInfo?.canEdit == true
+    val canEditMetadata = isEditable && (isLocal || GlobalYouTubeRepository.instance.canManagePlaylists())
+    var showCoverMethodDialog by remember(playlistInfo?.id) { mutableStateOf(false) }
     var editError by remember { mutableStateOf<Throwable?>(null) }
     var coverError by remember { mutableStateOf(false) }
     val editCoverLabel = stringResource(Res.string.edit_playlist_cover)
+    val coverUpdatedText = stringResource(Res.string.playlist_cover_updated)
+
+    fun showCoverUpdated() {
+        coverScope.launch { AppState.snackbarHostState.showSnackbar(coverUpdatedText) }
+    }
 
     fun coverFiles(id: String): List<File> {
         val dir = File(XdgUtils.getXdgDataHome(), "metrolist/playlist_covers")
@@ -259,10 +289,14 @@ fun PlaylistScreen(
             dest.absolutePath
         }.getOrNull()
 
-    fun handleRemoveDesktopCover() {
+    fun handleRemoveDesktopCover(uploadToYouTube: Boolean) {
         val id = playlistInfo?.id ?: return
-        PlaylistAlbumState.removeSelectedPlaylistCover { result ->
-            result.onSuccess { coverScope.launch(Dispatchers.IO) { coverFiles(id).forEach { runCatching { it.delete() } } } }
+        val previousCovers = coverFiles(id)
+        PlaylistAlbumState.removeSelectedPlaylistCover(uploadToYouTube) { result ->
+            result.onSuccess {
+                showCoverUpdated()
+                coverScope.launch(Dispatchers.IO) { previousCovers.forEach { val _ = runCatching { it.delete() } } }
+            }
             result.onFailure { coverError = true }
         }
     }
@@ -280,14 +314,15 @@ fun PlaylistScreen(
         stagedDesktopCoverRemove = false
     }
 
-    fun applyStagedDesktopCover() {
+    fun applyStagedDesktopCover(uploadToYouTube: Boolean) {
         val info = playlistInfo ?: return
         if (stagedDesktopCoverRemove) {
-            handleRemoveDesktopCover()
+            handleRemoveDesktopCover(uploadToYouTube)
             return
         }
         val bytes = stagedDesktopCoverBytes ?: return
-        if (info.isLocal || !info.isEditable) {
+        val previousCovers = coverFiles(info.id)
+        if (!uploadToYouTube) {
             coverScope.launch {
                 val path = withContext(Dispatchers.IO) { persistDesktopCoverBytes(bytes, info.id) }
                 if (PlaylistAlbumState.selectedPlaylistId != info.id) {
@@ -299,16 +334,26 @@ fun PlaylistScreen(
                     return@launch
                 }
                 PlaylistAlbumState.setSelectedPlaylistCover(path) { result ->
-                    result.onFailure { coverError = true }
+                    result.onFailure {
+                        coverError = true
+                        coverScope.launch(Dispatchers.IO) { File(path).delete() }
+                    }
                     result.onSuccess {
+                        showCoverUpdated()
                         coverScope.launch(Dispatchers.IO) {
-                            coverFiles(info.id).filter { it.absolutePath != path }.forEach { it.delete() }
+                            previousCovers.forEach { it.delete() }
                         }
                     }
                 }
             }
         } else {
-            PlaylistAlbumState.uploadSelectedPlaylistCover(bytes) { result -> result.onFailure { coverError = true } }
+            PlaylistAlbumState.uploadSelectedPlaylistCover(bytes) { result ->
+                result.onFailure { coverError = true }
+                result.onSuccess {
+                    showCoverUpdated()
+                    coverScope.launch(Dispatchers.IO) { previousCovers.forEach { val _ = runCatching { it.delete() } } }
+                }
+            }
         }
     }
 
@@ -320,9 +365,16 @@ fun PlaylistScreen(
         showRenameDialog = true
     }
 
-    fun saveDesktopEdit() {
+    fun saveDesktopEdit(uploadToYouTube: Boolean? = null) {
         if (editSaving) return
-        if (isEditable) {
+        val info = playlistInfo ?: return
+        if (uploadToYouTube == null && (stagedDesktopCoverBytes != null || stagedDesktopCoverRemove) &&
+            !info.isLocal && canEditSingle && GlobalYouTubeRepository.instance.canManagePlaylists()
+        ) {
+            showCoverMethodDialog = true
+            return
+        }
+        if (canEditMetadata && (editName != info.title || editDescription != info.description.orEmpty())) {
             if (editName.isBlank()) return
             editSaving = true
             editFailed = false
@@ -330,7 +382,7 @@ fun PlaylistScreen(
                 editSaving = false
                 val error = result.exceptionOrNull()
                 if (error == null || error is PlaylistPartiallyUpdatedException) {
-                    applyStagedDesktopCover()
+                    applyStagedDesktopCover(uploadToYouTube == true)
                     clearStagedDesktopCover()
                     showRenameDialog = false
                     editError = error
@@ -339,7 +391,7 @@ fun PlaylistScreen(
                 }
             }
         } else {
-            applyStagedDesktopCover()
+            applyStagedDesktopCover(uploadToYouTube == true)
             clearStagedDesktopCover()
             showRenameDialog = false
         }
@@ -347,6 +399,7 @@ fun PlaylistScreen(
 
     fun cancelDesktopEdit() {
         if (editSaving) return
+        showCoverMethodDialog = false
         clearStagedDesktopCover()
         showRenameDialog = false
     }
@@ -397,17 +450,20 @@ fun PlaylistScreen(
         if (!playbackScope.isActive || navigator.state.currentRoute != route) return
         val request = Any()
         latestPlaylistPlayback.value = request
-        val generation = PlayerState.explicitPlaybackGeneration
+        val generation = PlayerState.reserveExplicitPlaybackGeneration()
         val navigationChange = navigator.state.containers.change
         PlaylistAlbumState.withCompletePlaylist { all ->
-            if (
-                playbackScope.isActive &&
-                navigator.state.currentRoute == route &&
-                navigator.state.containers.change === navigationChange &&
-                latestPlaylistPlayback.value === request &&
-                PlayerState.explicitPlaybackGeneration == generation
-            ) {
-                action(all)
+            playbackScope.launch {
+                val values = playbackValues ?: SongMetadataState.playbackValuesSnapshot(sortMode)
+                if (
+                    isActive &&
+                    navigator.state.currentRoute == route &&
+                    navigator.state.containers.change === navigationChange &&
+                    latestPlaylistPlayback.value === request &&
+                    PlayerState.explicitPlaybackGeneration == generation
+                ) {
+                    action(all.sortedForPlaylist(sortMode, sortDirection, playbackValues = values))
+                }
             }
         }
     }
@@ -420,8 +476,12 @@ fun PlaylistScreen(
     ) {
         PlaylistContent(
             onBackClick = { navigator.goBack() },
-            trackContainer = { song, _, content ->
-                SongSwipeActions(song, enabled = !reorderMode && !selection.active, content = content)
+            trackContainer = { song, isSuggestion, content ->
+                SongSwipeActions(
+                    song.fromPlaylist(route.id.takeUnless { isSuggestion }),
+                    enabled = !reorderMode && !selection.active,
+                    content = content,
+                )
             },
             isLoading = PlaylistAlbumState.isPlaylistLoading && PlaylistAlbumState.playlistHasMore,
             downloadedSongIds = LibraryState.downloadStates.filterValues { it == DownloadState.DOWNLOADED }.keys,
@@ -470,26 +530,13 @@ fun PlaylistScreen(
             text = playlistContentText(),
             onPlayAll = {
                 withCompletePlaylistPlayback { all ->
-                    val queue =
-                        all
-                            .sortedForPlaylist(
-                                sortMode,
-                                sortDirection,
-                                listeningTimes = listeningTimes,
-                            ).filterForPlaylistSearch(searchQuery)
+                    val queue = all.filterForPlaylistSearch(searchQuery).fromPlaylist(route.id)
                     queue.firstOrNull { !it.isUnavailable }?.let { PlayerState.playTrack(it, queue) }
                 }
             },
             onShuffle = {
                 withCompletePlaylistPlayback { all ->
-                    PlayerState.shuffleQueue(
-                        all
-                            .sortedForPlaylist(
-                                sortMode,
-                                sortDirection,
-                                listeningTimes = listeningTimes,
-                            ).filterForPlaylistSearch(searchQuery),
-                    )
+                    PlayerState.shuffleQueue(all.filterForPlaylistSearch(searchQuery).fromPlaylist(route.id))
                 }
             },
             isFavorite = PlaylistAlbumState.isPlaylistBookmarked,
@@ -505,15 +552,16 @@ fun PlaylistScreen(
                     selection.toggle(occurrenceKey(song))
                 } else {
                     withCompletePlaylistPlayback { all ->
-                        PlayerState.playTrack(
-                            song,
-                            if (reorderMode) all else all.sortedForPlaylist(sortMode, sortDirection, listeningTimes = listeningTimes),
-                        )
+                        val target = all.indexOfPlaylistOccurrence(song)
+                        if (target >= 0) {
+                            val queue = all.fromPlaylist(route.id)
+                            PlayerState.playTrack(queue[target], queue, startIndex = target)
+                        }
                     }
                 }
             },
             onTrackLongClick = { song ->
-                if (!reorderMode) selection.begin(occurrenceKey(song))
+                if (!reorderMode) selection.selectRange(occurrenceKey(song), displayedSongs.map(::occurrenceKey))
             },
             trackTrailingContent = { song, _ ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -524,7 +572,7 @@ fun PlaylistScreen(
                         IconButton(
                             modifier = Modifier.navigationPopupSource(),
                             onClick = {
-                                menuSong = song
+                                menuSong = song to route.id
                                 playlistMenu.open()
                             },
                             shapes = IconButtonDefaults.shapes(),
@@ -534,8 +582,8 @@ fun PlaylistScreen(
                     }
                 }
             },
-            onTrackMenuClick = { song, _ ->
-                menuSong = song
+            onTrackMenuClick = { song, index ->
+                menuSong = song to route.id.takeIf { index < displayedSongs.size }
                 playlistMenu.open()
             },
             listState = listState,
@@ -565,7 +613,7 @@ fun PlaylistScreen(
                         PlaylistAlbumState.withCompletePlaylist {
                             Settings.shared.setPlaylistSongSorting(
                                 "playlist:${playlistInfo?.id.orEmpty()}",
-                                SavedPlaylistSongSorting(selected, Settings.shared.playlistSongSortDirection),
+                                SavedPlaylistSongSorting(selected, selected.directionOnSelection(sortDirection)),
                             )
                         }
                     },
@@ -587,15 +635,18 @@ fun PlaylistScreen(
                 SongSelectionControls(
                     selectedCount = selectedSongs.size,
                     selectedSongs = selectedSongs,
-                    onPlay = { selectedSongs.firstOrNull { !it.isUnavailable }?.let { PlayerState.playTrack(it, selectedSongs) } },
+                    onPlay = {
+                        val queue = selectedSongs.fromPlaylist(route.id)
+                        queue.firstOrNull { !it.isUnavailable }?.let { PlayerState.playTrack(it, queue) }
+                    },
                     onShuffle = {
-                        PlayerState.shuffleQueue(selectedSongs)
+                        PlayerState.shuffleQueue(selectedSongs.fromPlaylist(route.id))
                     },
                     allSelected = selection.allSelected(displayedKeys),
                     onDone = selection::exit,
                     onSelectAll = { selection.toggleAll(displayedKeys) },
-                    onPlayNext = { PlayerState.playNext(selectedSongs) },
-                    onAddToQueue = { PlayerState.addToQueue(selectedSongs) },
+                    onPlayNext = { PlayerState.playNext(selectedSongs.fromPlaylist(route.id)) },
+                    onAddToQueue = { PlayerState.addToQueue(selectedSongs.fromPlaylist(route.id)) },
                     onDownload = { DownloadManager.downloadAll(selectedSongs) },
                     onAddToPlaylist = { PlayerState.showAddToPlaylistSongs = selectedSongs },
                     onRemove =
@@ -616,8 +667,9 @@ fun PlaylistScreen(
             },
         )
 
-        menuSong?.let { song ->
+        menuSong?.let { (song, queuePlaylistId) ->
             SongContextMenu(
+                queuePlaylistId = queuePlaylistId,
                 song = song,
                 expanded = playlistMenu.expanded,
                 offset = playlistMenu.offset,
@@ -658,7 +710,19 @@ fun PlaylistScreen(
                 songs = songs.takeUnless { PlaylistAlbumState.playlistHasMore }.orEmpty(),
                 expanded = playlistActionsMenu.expanded,
                 offset = playlistActionsMenu.offset,
-                onRename = if (isEditable) ::openDesktopEdit else null,
+                onRename = if (canEditMetadata) ::openDesktopEdit else null,
+                additionalActions =
+                    if (!canEditMetadata) {
+                        listOf(
+                            PlayerMenuAction(
+                                icon = MetrolistIcons.Outlined.Edit,
+                                title = editCoverLabel,
+                                onClick = { openDesktopEdit() },
+                            ),
+                        )
+                    } else {
+                        emptyList()
+                    },
                 onDelete =
                     if ((isEditable && isLocal) || canRemoveFromLibrary) {
                         {
@@ -684,7 +748,7 @@ fun PlaylistScreen(
         val hasDesktopCustom = !playlistInfo?.customThumbnail.isNullOrBlank() && !stagedDesktopCoverRemove
         AlertDialog(
             onDismissRequest = { cancelDesktopEdit() },
-            title = { Text(stringResource(Res.string.edit_playlist)) },
+            title = { Text(stringResource(if (canEditMetadata) Res.string.edit_playlist else Res.string.edit_playlist_cover)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
@@ -729,7 +793,7 @@ fun PlaylistScreen(
                     if (editFailed) {
                         Text(stringResource(Res.string.playlist_update_failed), color = colorScheme.error)
                     }
-                    if (isEditable) {
+                    if (canEditMetadata) {
                         OutlinedTextField(
                             enabled = !editSaving,
                             value = editName,
@@ -748,7 +812,7 @@ fun PlaylistScreen(
                 }
             },
             confirmButton = {
-                if (isEditable) {
+                if (canEditMetadata) {
                     TextButton(
                         enabled = editName.isNotBlank() && !coverLoading && !editSaving,
                         onClick = { saveDesktopEdit() },
@@ -846,6 +910,16 @@ fun PlaylistScreen(
                         }
                     }
                 }
+            },
+        )
+    }
+
+    PopupVisibility(visible = showCoverMethodDialog) {
+        PlaylistCoverMethodDialog(
+            onDismiss = { showCoverMethodDialog = false },
+            onSelect = { uploadToYouTube ->
+                showCoverMethodDialog = false
+                saveDesktopEdit(uploadToYouTube)
             },
         )
     }

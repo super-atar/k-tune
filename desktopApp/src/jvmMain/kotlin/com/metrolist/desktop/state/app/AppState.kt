@@ -5,6 +5,7 @@
 
 package com.metrolist.desktop.state.app
 
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -127,6 +128,8 @@ object AppState {
                 snackbarHostState.showSnackbar(
                     message = getString(Res.string.updates_available_title, release.version),
                     actionLabel = getString(Res.string.updates_title),
+                    withDismissAction = true,
+                    duration = SnackbarDuration.Long,
                 )
             if (result == SnackbarResult.ActionPerformed) {
                 UiState.selectedSettingsPage = SettingsPageId.UPDATES
@@ -147,20 +150,26 @@ object AppState {
     }
 
     @OptIn(ExperimentalComposeUiApi::class)
-    fun copyToClipboard(text: String) {
+    fun copyToClipboard(
+        text: String,
+        onCopied: () -> Unit = {},
+    ) {
         val composeClipboard = activeClipboard
         if (WaylandScale.isNativeWaylandActive() && composeClipboard != null) {
             scope.launch {
-                runCatching {
-                    composeClipboard.setClipEntry(ClipEntry(StringSelection(text)))
-                    snackbarHostState.showSnackbar(getString(Res.string.copied))
-                }
+                val _ =
+                    runCatching {
+                        composeClipboard.setClipEntry(ClipEntry(StringSelection(text)))
+                        onCopied()
+                        snackbarHostState.showSnackbar(getString(Res.string.copied))
+                    }
             }
             return
         }
         try {
             val sel = StringSelection(text)
             Toolkit.getDefaultToolkit().systemClipboard.setContents(sel, sel)
+            onCopied()
             scope.launch { snackbarHostState.showSnackbar(getString(Res.string.copied)) }
         } catch (_: Exception) {
         }
@@ -169,8 +178,9 @@ object AppState {
     fun shareLink(
         link: String,
         title: String,
+        onCopied: () -> Unit = {},
     ) {
-        copyToClipboard(link)
+        copyToClipboard(link, onCopied)
         if (OsUtil.isLinux) {
             return
         }
@@ -199,7 +209,7 @@ object AppState {
                         return@launch
                     }
                     DesktopUpdateManager
-                        .downloadAndLaunch(release.version) {
+                        .downloadAndLaunch(release.tagName, release.installer?.digest) {
                             withContext(Dispatchers.Main) { UiState.updateManagerStarted = true }
                         }.fold(
                             onSuccess = {},
@@ -237,6 +247,6 @@ object AppState {
         scope.coroutineContext[Job]?.cancelAndJoin()
         DiscordRpcManager
             .destroy()
-        runCatching { GlobalYouTube.close() }
+        val _ = runCatching { GlobalYouTube.close() }
     }
 }

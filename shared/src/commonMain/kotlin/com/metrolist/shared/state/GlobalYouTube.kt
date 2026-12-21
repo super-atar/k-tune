@@ -6,6 +6,7 @@ import com.metrolist.innertubex.extraction.TokenProvider
 import com.metrolist.innertubex.models.YouTubeLocale
 import com.metrolist.shared.BuildConfig
 import com.metrolist.shared.api.YouTubeRepository
+import com.metrolist.shared.auth.replaceSessionWithStoredDelegation
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.OfflineSongAvailability
 import com.metrolist.shared.network.createHttpClient
@@ -90,7 +91,7 @@ object GlobalYouTube {
         authUser: String,
         useLoginForBrowse: Boolean,
     ) {
-        innerTube.replaceSession(cookie, visitorData, dataSyncId, authUser, useLoginForBrowse)
+        innerTube.replaceSessionWithStoredDelegation(cookie, visitorData, dataSyncId, authUser, useLoginForBrowse)
         playbackSessionGenerationCounter.incrementAndGet()
     }
 
@@ -112,6 +113,9 @@ object GlobalYouTube {
         }
         val resolvedGl = if (validContentCountry) contentCountry else systemCountry
 
+        // Drop the previous region's visitor when the country changes. Clearing it is enough to
+        // avoid sending a stale ID; leaving regionOverrideActive stuck true also suppressed the
+        // replacement visitor from authenticated search and ranked covers above catalog originals.
         if (resolvedGl != settings.lastResolvedContentCountry && !settings.credentialsPending) {
             settings.lastResolvedContentCountry = resolvedGl
             settings.visitorData = ""
@@ -125,7 +129,7 @@ object GlobalYouTube {
 
         resolvedContentLocale.value = YouTubeLocale(gl = resolvedGl, hl = resolvedHl)
         innerTube.locale = contentLocale.copy(hl = youTubeLanguage(resolvedHl))
-        innerTube.regionOverrideActive = true
+        innerTube.regionOverrideActive = false
         playbackSessionGenerationCounter.incrementAndGet()
 
         Logger.i(
@@ -141,8 +145,8 @@ object GlobalYouTube {
 
     suspend fun close() {
         currentStreamResolver()?.close()
-        runCatching { KoinPlatform.getKoinOrNull()?.getOrNull<YouTubeCipherService>()?.dispose() }
-        runCatching { KoinPlatform.getKoinOrNull()?.getOrNull<TokenProvider>()?.close() }
+        val _ = runCatching { KoinPlatform.getKoinOrNull()?.getOrNull<YouTubeCipherService>()?.dispose() }
+        val _ = runCatching { KoinPlatform.getKoinOrNull()?.getOrNull<TokenProvider>()?.close() }
         innerTube.close()
         client.close()
     }

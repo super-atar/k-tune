@@ -26,6 +26,7 @@ internal sealed interface MobileRoute {
 
     data class Settings(
         val initialPage: SettingsPageId? = null,
+        val launchId: Long = 0L,
     ) : MobileRoute
 
     data object History : MobileRoute
@@ -318,6 +319,10 @@ internal fun resolveMobileDeepLink(callback: String): MobileDeepLink? {
                     id("podcast/")?.let { MobileDeepLink.Destination(MobileRoute.Podcast(it, "")) }
                 }
 
+                path.startsWith("local-playlist/") -> {
+                    id("local-playlist/")?.let { MobileDeepLink.Destination(MobileRoute.SongCollection("local", "", it)) }
+                }
+
                 path.startsWith("auto-playlist/") || path == "auto-playlist" -> {
                     id("auto-playlist/", "type")?.let { MobileDeepLink.Destination(MobileRoute.SongCollection(it, "")) }
                 }
@@ -360,7 +365,7 @@ internal val MobileRoute.motionScreen: Screen
             is MobileRoute.AboutArtist -> Screen.AboutArtist(artist.id, artist.title, artist)
             is MobileRoute.Playlist -> Screen.Playlist(id)
             is MobileRoute.Podcast -> Screen.Podcast(id)
-            is MobileRoute.Browse -> Screen.Browse(destination.id, destination.params, destination.title)
+            is MobileRoute.Browse -> Screen.Browse(destination.id, destination.params, destination.title, artistId = destination.artistId)
             is MobileRoute.LocalShelf -> Screen.HomeSection(key, section.title, section)
             is MobileRoute.SongCollection -> Screen.AutoPlaylist(type)
         }
