@@ -50,7 +50,7 @@ fun AsyncImage(
     if (PodcastImages.isMarked(url)) {
         PodcastMicrophone(if (shape != null) modifier.clip(shape) else modifier)
     } else {
-        LoadedAsyncImage(url, modifier, contentDescription, contentScale, alignment, shape, error, previewUrl, saturation)
+        LoadedAsyncImage(url, modifier, contentDescription, contentScale, alignment, shape, error, previewUrl, saturation, showPlaceholderBackground, onImageLoaded)
     }
 }
 
@@ -80,6 +80,8 @@ private fun LoadedAsyncImage(
     error: Painter? = null,
     previewUrl: String? = null,
     saturation: Float = 1f,
+    showPlaceholderBackground: Boolean = true,
+    onImageLoaded: ((Boolean) -> Unit)? = null,
 ) {
     val context = LocalPlatformContext.current
     val sizeResolver = rememberConstraintsSizeResolver()
