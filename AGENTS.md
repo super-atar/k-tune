@@ -166,7 +166,7 @@ If a change breaks an existing test that falls outside the list, delete that tes
 - במקום תמונה חסומה של פודקאסט מוצג סמל מיקרופון: `AsyncImage` המשותף בודק `PodcastImages.isMarked(url)` ומצייר `PodcastMicrophone` (רקע surfaceContainerHigh ו-`MetrolistIcons.Rounded.Mic`) בלי לטעון כלום. לא מכסה את התראת המדיה ומסך הנעילה. לא נבדק במכשיר.
 - "הצע זמר" (`SuggestArtistPanel`, בעמוד "זמרים מאושרים"): כפתור לטופס גוגל וכפתור ל-Issue בגיטהאב של k-tune. קישור הטופס נקרא מ-`suggest-form-url.txt` בריפו הרשימות (רק קישור forms.gle או docs.google.com/forms); בלי הקובץ מוצג רק כפתור גיטהאב. הצעות אף פעם לא מתווספות אוטומטית.
 
-### סנכרון עם Metrolist המקורי (ענף chore/sync-upstream-2, לא ממוזג ל-main)
+### סנכרון עם Metrolist המקורי (ענף chore/sync-upstream-2, ממוזג ל-main בגרסה 0.9.44)
 - מוזג upstream/main (כ-1460 קומיטים, 51 קבצים בקונפליקט) לענף נפרד. בנייה debug ירוקה (כולל בדיקות היחידה), אבל לא נבדק במכשיר ולא נבנו שולחן עבודה ו-iOS.
 - נשמרו: מיתוג K-tune, סינון מאושרים (`BlockedContent`), פודקאסטים בלי תמונות (מיקרופון ב-`AsyncImage`), בלי Wrapped, בלי Listen Together בדף האינטגרציות, עברית ב-`values-b+ary` בלבד.
 - שינויים מ-upstream שחשוב להכיר: flavors `standard`/`foss` (משימות `assembleStandardDebug` ודומיהן), `innerTubeXVersion` הוא hash של קומיט, חיפוש משתמש ב-`SearchContinuation`, וכל `Res.string` חדש דורש import מפורש.
